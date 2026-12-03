@@ -4152,6 +4152,7 @@ class App(tk.Tk):
         self.orca_path_var = tk.StringVar(value="")
         self.openbabel_path_var = tk.StringVar(value="")
         self.multiwfn_path_var = tk.StringVar(value="")
+        self.cgaspects_path_var = tk.StringVar(value="")
         self.auto_open_output_var = tk.BooleanVar(value=True)
         self.homo_lumo_script_var = tk.StringVar(value=str(DEFAULT_HOMO_LUMO_SCRIPT))
         self.esp_script_var = tk.StringVar(value=str(DEFAULT_ESP_SCRIPT))
@@ -6398,6 +6399,7 @@ class App(tk.Tk):
             multiwfn_path = str(data.get("multiwfn_path") or data.get("multiwfn_executable") or data.get("Multiwfnpath") or "").strip()
             if multiwfn_path:
                 self.multiwfn_path_var.set(multiwfn_path)
+            self.cgaspects_path_var.set(str(data.get("cgaspects_executable") or "").strip())
             active_python = active_python_command()
             self.launch_python_var.set(active_python)
             self.esp_python_var.set(active_python)
@@ -6437,6 +6439,7 @@ class App(tk.Tk):
             "qtaim_script": app_relative_path(self.qtaim_script_var.get().strip()),
             "openbabel_executable": self.openbabel_path_var.get().strip(),
             "multiwfn_path": self.multiwfn_path_var.get().strip(),
+            "cgaspects_executable": self.cgaspects_path_var.get().strip().strip('"'),
             "python_executable": active_python_command(),
             "esp_python_command": active_python_command(),
             "nci_python_command": active_python_command(),
@@ -6607,6 +6610,7 @@ class App(tk.Tk):
             ("ORCA executable:", self.orca_path_var, self.browse_orca),
             ("Open Babel executable:", self.openbabel_path_var, self.browse_openbabel),
             ("Multiwfn executable:", self.multiwfn_path_var, self._browse_executable_into),
+            ("CGAspects executable:", self.cgaspects_path_var, self._browse_executable_into),
             ("HOMO-LUMO script:", self.homo_lumo_script_var, self._browse_script_into),
             ("ESP script:", self.esp_script_var, self._browse_script_into),
             ("NCI plotter script:", self.nci_script_var, self._browse_script_into),
@@ -7133,7 +7137,13 @@ class App(tk.Tk):
             panel = self.embedded_tool_controllers.get("crystal_habit")
             if panel is None or not panel.winfo_exists():
                 module = self._load_embedded_tool_module("crystal_habit", str(DEFAULT_CRYSTAL_HABIT_SCRIPT))
-                panel = module.CrystalHabitApp(page, embedded=True, initial_cif=cif_path)
+                panel = module.CrystalHabitApp(
+                    page,
+                    embedded=True,
+                    initial_cif=cif_path,
+                    cgaspects_var=self.cgaspects_path_var,
+                    save_program_settings=self._save_launcher_settings,
+                )
                 panel.pack(fill="both", expand=True)
                 self.embedded_tool_controllers["crystal_habit"] = panel
                 self._restore_workspace_state()
