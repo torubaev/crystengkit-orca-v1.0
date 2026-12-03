@@ -1629,6 +1629,15 @@ GAUSSIAN_INPUT_EXTENSIONS = {".gjf", ".com", ".gau", ".gjc"}
 OUTPUT_STRUCTURE_EXTENSIONS = {".out", ".log"}
 STRUCTURE_INPUT_EXTENSIONS = {".xyz", ".cif", ".inp"} | OPEN_BABEL_EXTENSIONS | GAUSSIAN_INPUT_EXTENSIONS | OUTPUT_STRUCTURE_EXTENSIONS
 
+ORCA_XTB_METHODS = ("XTB0", "XTB1", "XTB2", "Native-XTB1", "Native-XTB2",
+                    "Native-spXTB1", "Native-spXTB2", "XTBFF")
+
+
+def is_orca_xtb(method: str) -> bool:
+    return any(token.casefold() in {item.casefold() for item in ORCA_XTB_METHODS}
+               for token in method.split())
+
+
 ORCA_FUNCTIONALS = sorted({
     "HF","BP86","BLYP","PBE","PBE0","B3LYP","B3LYP/G","TPSSh","TPSS0","TPSS","M06L","M06","M062X",
     "B97M-V","B97M-D3BJ","B97M-D4","SCANfunc","r2SCAN","r2SCANh","r2SCAN0","CAM-B3LYP","LC-BLYP",
@@ -3505,7 +3514,8 @@ def validate_engine_choices(program: str, functional: str, basis: str, solvent_t
     basis = basis.strip()
     if not functional:
         errors.append("Functional / method field is empty.")
-    if not basis:
+    xtb = program == "ORCA" and is_orca_xtb(functional)
+    if not basis and not xtb:
         errors.append("Basis-set field is empty.")
 
     solvent = resolve_solvent(solvent_text) if solvent_text.strip() else None
@@ -3513,9 +3523,9 @@ def validate_engine_choices(program: str, functional: str, basis: str, solvent_t
         warnings.append("Solvent was not found in the official ORCA SMD solvent list; ORCA/Gaussian may still accept it if the name matches their solvent keywords.")
 
     if program == "ORCA":
-        if functional and functional not in ORCA_FUNCTIONALS:
+        if functional and functional not in ORCA_FUNCTIONALS and not xtb:
             warnings.append(f'Functional "{functional}" is not in the built-in ORCA library.')
-        if basis and basis not in ORCA_BASIS:
+        if basis and basis not in ORCA_BASIS and not xtb:
             warnings.append(f'Basis set "{basis}" is not in the built-in ORCA library.')
         if "/" in functional:
             warnings.append("ORCA expects method and basis as separate tokens, not a combined method/basis string.")
@@ -3585,6 +3595,24 @@ def text_search_match_ranges(text: str, query: str) -> List[Tuple[int, int]]:
 
 
 def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, str]]) -> str:
+    xtb = is_orca_xtb(data["functional"])
+    if xtb:
+        unsupported = (
+            ("job_tddft", "TD-DFT"), ("job_nmr", "NMR"), ("job_density", "Density / ESP output"),
+            ("job_esp", "ESP / MEP"), ("job_freq", "Frequencies"),
+            ("interaction_thermo", "Dimer thermochemistry"),
+        )
+        conflicts = [label for key, label in unsupported if data.get(key)]
+        if conflicts:
+            raise ValueError(
+                f"{', '.join(conflicts)} unavailable for xTB in the Builder. "
+                "Choose single-point energy or geometry optimization, or switch to an appropriate electronic method."
+            )
+        if solvent and re.search(r"(?i)\bALPB\s*\(", data["functional"]):
+            raise ValueError("Choose one solvent treatment: ALPB in the method or SMD in the Solvent field.")
+        if solvent and not data["functional"].casefold().startswith("native-"):
+            raise ValueError("Use a documented ALPB(solvent) keyword in the method field for external xTB and leave the SMD field empty.")
+        data = dict(data, basis="", grid="", dispersion="", ri_jcosx=False, tight_scf=False, print_mos=False)
     grid_kw, grid_warnings = normalize_orca_grid_keyword(data.get("grid", ""))
     if grid_warnings:
         existing = data.get("_warnings", [])
@@ -3608,7 +3636,7 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
         # placement marker; merge it into the Builder-owned main keyword line.
         tddft_fragment = re.sub(r"(?im)^\s*!\s+MOREAD\s*\r?\n?", "", tddft_fragment).strip()
 
-    kw = [data["functional"], data["basis"]]
+    kw = [value for value in (data["functional"], data["basis"]) if value]
     if disp_kw:
         kw.append(disp_kw)
     use_rijcosx = bool(data["ri_jcosx"]) and basis_supports_orca_rijcosx(data.get("basis", ""))
@@ -4099,6 +4127,8 @@ class App(tk.Tk):
         self.path_var = tk.StringVar()
         self.program_var = tk.StringVar(value="ORCA")
         self.functional_var = tk.StringVar(value="B3LYP")
+        self.force_field_enabled_var = tk.BooleanVar(value=False)
+        self.force_field_var = tk.StringVar(value="Native-XTB2")
         self.basis_var = tk.StringVar(value="def2-SVP")
         self.dispersion_var = tk.StringVar(value="")
         self.solvent_var = tk.StringVar(value="")
@@ -4596,6 +4626,16 @@ class App(tk.Tk):
         ttk.Label(setup, text="Basis set").grid(row=1, column=2, sticky="w", padx=(14, 8), pady=(0, 4))
         self.basis_combo = FilteredCombo(setup, textvariable=self.basis_var, width=12)
         self.basis_combo.grid(row=1, column=3, sticky="w", pady=(0, 4))
+        force_field_toggle = ttk.Checkbutton(
+            setup, text="or Native xTB", variable=self.force_field_enabled_var
+        )
+        force_field_toggle.grid(row=1, column=4, sticky="w", padx=(10, 4))
+        force_field_combo = ttk.Combobox(
+            setup, textvariable=self.force_field_var,
+            values=("Native-XTB2", "Native-XTB1", "Native-spXTB1", "Native-spXTB2"),
+            state="readonly", width=15
+        )
+        force_field_combo.grid(row=1, column=5, sticky="w")
 
         ttk.Label(setup, text="Dispersion").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(4, 4))
         ttk.Combobox(setup, textvariable=self.dispersion_var, values=DISPERSION_OPTIONS, state="readonly", width=10).grid(row=2, column=1, sticky="w", pady=(4, 4))
@@ -4618,6 +4658,8 @@ class App(tk.Tk):
         ttk.Checkbutton(opts, text="Tight SCF", variable=self.tight_scf_var).grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(opts, text="RIJCOSX", variable=self.ri_jcosx_var).grid(row=0, column=1, sticky="w")
         ttk.Checkbutton(opts, text="Print frontier MO data", variable=self.print_mos_var).grid(row=0, column=2, sticky="w")
+        method_note = ttk.Label(setup, wraplength=490, justify="left")
+        method_note.grid(row=6, column=0, columnspan=6, sticky="w")
 
         cbox = ttk.LabelFrame(left, text="CALCULATION TARGETS", padding=8)
         cbox.grid(row=2, column=0, sticky="ew", pady=(0, 7))
@@ -4631,18 +4673,22 @@ class App(tk.Tk):
         ttk.Checkbutton(cbox, text="Geometry optimization", variable=self.job_opt_var).grid(row=0, column=1, sticky="w", padx=(12, 0), pady=(0, 3))
         freq_row = ttk.Frame(cbox)
         freq_row.grid(row=1, column=0, sticky="w", pady=(0, 3))
-        ttk.Checkbutton(freq_row, text="Frequencies / thermochemistry", variable=self.job_freq_var).grid(row=0, column=0, sticky="w")
+        freq_button = ttk.Checkbutton(freq_row, text="Frequencies / thermochemistry", variable=self.job_freq_var)
+        freq_button.grid(row=0, column=0, sticky="w")
         freq_info = InfoIcon(freq_row, "Frequency calculation is required for enthalpy and Gibbs energy. On a single-point geometry without optimization, thermodynamic results may be unreliable.")
         freq_info.grid(row=0, column=1, padx=(5, 0))
         esp_row = ttk.Frame(cbox)
         esp_row.grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(0, 3))
-        ttk.Checkbutton(esp_row, text="ESP / MEP package", variable=self.job_esp_mep_var).grid(row=0, column=0, sticky="w")
+        esp_button = ttk.Checkbutton(esp_row, text="ESP / MEP package", variable=self.job_esp_mep_var)
+        esp_button.grid(row=0, column=0, sticky="w")
         esp_info = InfoIcon(esp_row, "ESP / MEP package = density retention and automatic ESP/MEP cube generation after a successful ORCA run. WFN/WFX generation is attempted after every successful ORCA run.")
         esp_info.grid(row=0, column=1, padx=(5, 0))
-        ttk.Checkbutton(cbox, text="NMR", variable=self.job_nmr_var).grid(row=2, column=0, sticky="w", pady=(0, 3))
+        nmr_button = ttk.Checkbutton(cbox, text="NMR", variable=self.job_nmr_var)
+        nmr_button.grid(row=2, column=0, sticky="w", pady=(0, 3))
         self.tddft_setup_row = ttk.Frame(cbox)
         self.tddft_setup_row.grid(row=2, column=1, sticky="w", padx=(12, 0), pady=(0, 3))
-        ttk.Checkbutton(self.tddft_setup_row, text="TD-DFT / UV-Vis", variable=self.job_tddft_var).pack(anchor="w")
+        tddft_button = ttk.Checkbutton(self.tddft_setup_row, text="TD-DFT / UV-Vis", variable=self.job_tddft_var)
+        tddft_button.pack(anchor="w")
         ttk.Label(self.tddft_setup_row, textvariable=self.tddft_sync_status_var, style="Muted.TLabel").pack(anchor="w")
         self._set_builder_ui_level(self.builder_ui_level_var.get())
         ttk.Checkbutton(cbox, text="Constrain all atoms except hydrogens", variable=self.freeze_heavy_var).grid(row=3, column=0, sticky="w", pady=(3, 0))
@@ -4701,17 +4747,101 @@ class App(tk.Tk):
         relax_info.grid(row=0, column=1, padx=(5, 0))
         self.interaction_thermo_row = ttk.Frame(self.interaction_box)
         self.interaction_thermo_row.grid(row=8, column=0, columnspan=4, sticky="w", pady=(2, 0))
-        ttk.Checkbutton(
+        thermo_button = ttk.Checkbutton(
             self.interaction_thermo_row,
             text="Delta H and G / thermodynamic frequencies (experimental)",
             variable=self.interaction_thermo_var,
             command=self._confirm_interaction_thermochemistry,
-        ).grid(row=0, column=0, sticky="w")
+        )
+        thermo_button.grid(row=0, column=0, sticky="w")
         thermo_info = InfoIcon(self.interaction_thermo_row, "Experimental: creates separate optimized dimer and monomer frequency jobs for Delta H and G. The current implementation is synchronous and may be slow or unresponsive. Validate all results independently.")
         thermo_info.grid(row=0, column=1, padx=(5, 0))
         self._set_builder_ui_level(self.builder_ui_level_var.get())
         ttk.Button(self.interaction_box, text="Generate interaction job folders", command=self.generate_interaction_jobs).grid(row=9, column=0, columnspan=4, sticky="ew", pady=(7, 0))
         ttk.Label(self.interaction_box, textvariable=self.fragment_status_var, wraplength=380, justify="left").grid(row=10, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+        method_settings = [
+            (self.basis_combo, self.basis_var, "", "xTB uses a built-in basis for its parametrized method."),
+            (setup.grid_slaves(row=2, column=1)[0], self.dispersion_var, "", "xTB uses its own parametrized dispersion treatment."),
+            (setup.grid_slaves(row=3, column=3)[0], self.grid_var, "", "The DFT integration grid does not apply to xTB."),
+            *[
+                (opts.grid_slaves(row=0, column=column)[0], variable, False, reason)
+                for column, variable, reason in (
+                    (0, self.tight_scf_var, "The Builder omits its standard Tight SCF preset from xTB inputs."),
+                    (1, self.ri_jcosx_var, "RIJCOSX is a Hartree–Fock exchange approximation and is not used by xTB."),
+                    (2, self.print_mos_var, "The Builder's frontier MO printing option is disabled for xTB inputs."),
+                )
+            ],
+        ]
+        job_settings = [
+            (freq_button, self.job_freq_var, "The Builder does not generate xTB frequency or thermochemistry jobs."),
+            (esp_button, self.job_esp_mep_var, "The Builder does not generate its automatic density and ESP cube package for xTB."),
+            (nmr_button, self.job_nmr_var, "The Builder does not generate xTB NMR jobs."),
+            (tddft_button, self.job_tddft_var, "TD-DFT needs a compatible DFT functional and basis set."),
+            (thermo_button, self.interaction_thermo_var, "Dimer thermochemistry requires frequency calculations, which the Builder disables for xTB."),
+        ]
+        saved_method_settings = None
+        updating_method_controls = False
+
+        def blocked_control(widget, reason):
+            if widget.instate(["disabled"]) and self._builder_xtb_active():
+                self._show_xtb_conflict(reason)
+                return "break"
+            return None
+
+        for widget, reason in [
+            (self.functional_combo, "Uncheck Native xTB to select a different functional."),
+            *((widget, reason) for widget, _, _, reason in method_settings),
+            *((widget, reason) for widget, _, reason in job_settings),
+        ]:
+            widget.bind(
+                "<ButtonPress-1>",
+                lambda _event, widget=widget, reason=reason: blocked_control(widget, reason),
+                add="+",
+            )
+
+        def update_method_controls(*_args):
+            nonlocal saved_method_settings, updating_method_controls
+            if updating_method_controls:
+                return
+            updating_method_controls = True
+            try:
+                orca = self.program_var.get() == "ORCA"
+                native = orca and self.force_field_enabled_var.get()
+                xtb = self._builder_xtb_active()
+                force_field_toggle.state(["!disabled" if orca else "disabled"])
+                force_field_combo.state(["!disabled" if native else "disabled"])
+                self.functional_combo.state(["disabled" if native else "!disabled"])
+                for widget, *_ in method_settings + job_settings:
+                    widget.state(["disabled" if xtb else "!disabled"])
+                if xtb:
+                    if saved_method_settings is None:
+                        saved_method_settings = [variable.get() for _, variable, _, _ in method_settings]
+                    for _, variable, off, _ in method_settings:
+                        if variable.get() != off:
+                            variable.set(off)
+                    for _, variable, _ in job_settings:
+                        if variable.get():
+                            variable.set(False)
+                elif saved_method_settings is not None:
+                    for (_, variable, _, _), value in zip(method_settings, saved_method_settings):
+                        variable.set(value)
+                    saved_method_settings = None
+                method_note.configure(text=(
+                    "xTB mode: single-point energies and geometry optimizations. "
+                    "Click an unavailable option for an explanation."
+                    if xtb else "Native xTB uses ORCA's built-in semiempirical methods."
+                ))
+            finally:
+                updating_method_controls = False
+
+        for variable in (
+            self.functional_var, self.program_var, self.force_field_enabled_var,
+            *(variable for _, variable, _, _ in method_settings),
+            *(variable for _, variable, _ in job_settings),
+        ):
+            variable.trace_add("write", update_method_controls)
+        update_method_controls()
 
         output_box = ttk.LabelFrame(right, text="INPUT PREVIEW / JOB MONITOR", padding=8)
         output_box.grid(row=0, column=0, sticky="nsew")
@@ -5046,6 +5176,7 @@ class App(tk.Tk):
         """Regenerate the input shortly after any Builder-owned setting changes."""
         builder_vars = (
             self.program_var, self.functional_var, self.basis_var,
+            self.force_field_enabled_var, self.force_field_var,
             self.dispersion_var, self.solvent_var, self.charge_var,
             self.mult_var, self.grid_var, self.nroots_var,
             self.job_sp_var, self.job_opt_var, self.job_freq_var,
@@ -5083,7 +5214,27 @@ class App(tk.Tk):
             # The next valid edit or explicit Show input action will retry.
             return
 
+    def _builder_xtb_active(self) -> bool:
+        native = getattr(self, "force_field_enabled_var", None)
+        return self.program_var.get() == "ORCA" and (
+            (native is not None and native.get()) or is_orca_xtb(self.functional_var.get())
+        )
+
+    def _show_xtb_conflict(self, reason: str) -> None:
+        messagebox.showwarning("Unavailable with xTB", reason, parent=self)
+
+    def _require_tddft_method(self) -> None:
+        if self._builder_xtb_active():
+            raise ValueError(
+                "TD-DFT is unavailable for xTB in the Builder. "
+                "Switch off Native xTB and choose a compatible DFT functional and basis set."
+            )
+
     def _on_tddft_toggle(self):
+        if self.job_tddft_var.get() and self._builder_xtb_active():
+            self.job_tddft_var.set(False)
+            self._show_xtb_conflict("TD-DFT needs a compatible DFT functional and basis set.")
+            return
         self._sync_job_target_flags("tddft")
         enabled = bool(self.job_tddft_var.get())
         if enabled:
@@ -5124,6 +5275,7 @@ class App(tk.Tk):
         return module
 
     def open_tddft_module(self):
+        self._require_tddft_method()
         if self.tddft_window is not None and self.tddft_window.winfo_exists():
             self.tddft_window.set_builder_enabled(bool(self.job_tddft_var.get()), bool(self.current_tddft_block))
             self.tddft_window.set_builder_context(self.get_tddft_global_context())
@@ -5376,6 +5528,7 @@ class App(tk.Tk):
         }
 
     def run_strict_tddft_workflow(self, project_dir: str, options: Dict):
+        self._require_tddft_method()
         if self.program_var.get() != "ORCA":
             raise ValueError("The complete TD-DFT workflow requires Program = ORCA.")
         if self.run_process and self.run_process.poll() is None:
@@ -5491,6 +5644,7 @@ class App(tk.Tk):
         }
 
     def run_tddft_emission_sequence(self, sequence_dir: str):
+        self._require_tddft_method()
         if self.program_var.get() != "ORCA":
             raise ValueError("Emission automation is available only when Program = ORCA.")
         if self.run_process and self.run_process.poll() is None:
@@ -5543,6 +5697,7 @@ class App(tk.Tk):
         self.deiconify(); self.lift(); self.focus_force()
 
     def apply_tddft_from_module(self, block: str, settings: Dict) -> None:
+        self._require_tddft_method()
         if not self.job_tddft_var.get():
             raise ValueError("TD-DFT is disabled in ORCA Input Builder.")
         old_block = self.current_tddft_block
@@ -5663,6 +5818,10 @@ class App(tk.Tk):
         """Require explicit acknowledgement when the user enables this experimental path."""
         if not self.interaction_thermo_var.get():
             return
+        if self._builder_xtb_active():
+            self.interaction_thermo_var.set(False)
+            self._show_xtb_conflict("Dimer thermochemistry needs frequency jobs, which the Builder disables for xTB.")
+            return
         confirmed = messagebox.askyesno(
             "Experimental thermochemistry — are you sure?",
             "This is an experimental feature and may result in very long calculations, "
@@ -5687,7 +5846,7 @@ class App(tk.Tk):
                 self.interaction_toggle_state_label.configure(text="OFF", fg="#b91c1c")
         if self.job_interaction_var.get():
             self.interaction_box.grid()
-            if not self.dispersion_var.get().strip():
+            if not self._builder_xtb_active() and not self.dispersion_var.get().strip():
                 self.dispersion_var.set("D4")
             if self.interaction_relax_var.get() and self.interaction_thermo_var.get():
                 self.fragment_status_var.set("Relaxation/binding mode will create separate optimized dimer and monomer follow-up jobs with thermodynamic frequencies; the main job stays as selected.")
@@ -7117,6 +7276,9 @@ class App(tk.Tk):
             messagebox.showerror("HOMO-LUMO launcher", str(exc), parent=self)
 
     def launch_td_dft(self):
+        if self._builder_xtb_active():
+            self._show_xtb_conflict("Switch off Native xTB and choose a compatible DFT functional and basis set to open TD-DFT.")
+            return
         try:
             if not self.job_tddft_var.get():
                 self.job_tddft_var.set(True)
@@ -7306,7 +7468,12 @@ class App(tk.Tk):
         constrained_opt = freeze_heavy or freeze_all
         return {
             "program": self.program_var.get(),
-            "functional": self.functional_var.get().strip(),
+            "functional": (
+                self.force_field_var.get()
+                if self.program_var.get() == "ORCA"
+                and hasattr(self, "force_field_enabled_var") and self.force_field_enabled_var.get()
+                else self.functional_var.get().strip()
+            ),
             "basis": self.basis_var.get().strip(),
             "dispersion": self.dispersion_var.get().strip(),
             "charge": int(self.charge_var.get()),
@@ -7653,7 +7820,7 @@ class App(tk.Tk):
             specs.append({"name": "dimer", "text": self._build_orca_input_for_structure(data, dimer_structure, int(data["charge"]), int(data["multiplicity"]), solvent)})
         specs.append({"name": "monomer_A", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_a_indices), a_charge, a_mult, solvent)})
         specs.append({"name": "monomer_B", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_b_indices), b_charge, b_mult, solvent)})
-        if include_cp:
+        if include_cp and not is_orca_xtb(data["functional"]):
             a_cp_structure = subset_structure(structure, all_indices, ghost_indices=self.fragment_b_indices)
             b_cp_structure = subset_structure(structure, all_indices, ghost_indices=self.fragment_a_indices)
             specs.append({"name": "A_in_AB_basis", "text": self._build_orca_input_for_structure(data, a_cp_structure, a_charge, a_mult, solvent)})
@@ -8501,7 +8668,7 @@ class App(tk.Tk):
             dimer_out_path,
             dimer_out_path,
             bool(context.get("interaction_relax")),
-            True,
+            not is_orca_xtb(data["functional"]),
             bool(context.get("dimer_optimized")),
             failed_jobs=failed_jobs,
         )
@@ -10302,9 +10469,9 @@ class App(tk.Tk):
             interaction_error = ""
             context.setdefault("post_processing", {})
             wavefunction_path = ""
-            if context.get("skip_wfn_wfx"):
+            if context.get("skip_wfn_wfx") or is_orca_xtb(str(context.get("data", {}).get("functional", ""))):
                 self._set_monitor_progress(75.0)
-                post_messages.append("WFN/WFX generation skipped for emission sequence step.")
+                post_messages.append("WFN/WFX generation skipped for this calculation.")
             else:
                 try:
                     self._set_monitor_stage("Generating WFN/WFX")
@@ -10325,7 +10492,7 @@ class App(tk.Tk):
                     context["post_processing"]["wfn_wfx_error"] = str(exc)
                     post_messages.append(f"WFN/WFX generation failed: {exc}")
                     self.append_monitor(f"WFN/WFX generation failed: {exc}\n")
-            if self.job_esp_mep_var.get() and not context.get("skip_wfn_wfx"):
+            if self.job_esp_mep_var.get() and not context.get("skip_wfn_wfx") and not is_orca_xtb(str(context.get("data", {}).get("functional", ""))):
                 try:
                     self._set_monitor_stage("Generating ESP/MEP cubes")
                     self._set_monitor_progress(78.0)

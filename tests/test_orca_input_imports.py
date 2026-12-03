@@ -1131,6 +1131,29 @@ $$$$
         self.assertIn("%pal\n  nprocs 8\nend", text)
         self.assertEqual(text.lower().count("%pal"), 1)
 
+    def test_xtb_and_fragment_constraints(self):
+        structure = orca_input.Structure([("He", 0., 0., 0.), ("He", 3., 0., 0.)])
+        data = dict(basis="def2-SVP", grid="DefGrid2", dispersion="D3BJ", ri_jcosx=True,
+                    tight_scf=True, print_mos=False, job_opt=False, job_freq=False,
+                    job_density=False, job_esp=False, job_sp=True, job_tddft=False,
+                    job_nmr=False, extra="", charge=0, multiplicity=1)
+        for option in ("job_freq", "job_density", "job_esp", "job_tddft", "job_nmr", "interaction_thermo"):
+            with self.subTest(option=option):
+                with self.assertRaisesRegex(ValueError, "unavailable for xTB"):
+                    orca_input.generate_orca(
+                        dict(data, functional="Native-XTB2") | {option: True}, structure, None
+                    )
+        native = dict(data, functional="Native-XTB2")
+        self.assertIn('SMDsolvent "water"', orca_input.generate_orca(native, structure, {"orca": "water"}))
+        with self.assertRaisesRegex(ValueError, "Choose one solvent treatment"):
+            orca_input.generate_orca(
+                dict(native, functional="Native-XTB2 ALPB(Water)"), structure, {"orca": "water"}
+            )
+        for method in orca_input.ORCA_XTB_METHODS:
+            with self.subTest(method=method):
+                text = orca_input.generate_orca(dict(data, functional=method), structure, None)
+                self.assertEqual(text.splitlines()[0], f"! {method} SP")
+
     def test_orca_cartesian_constraints_use_zero_based_indices_not_element_symbols(self):
         structure = orca_input.Structure([
             ("I", 0.0, 0.0, 0.0),
@@ -1184,6 +1207,9 @@ $$$$
             def set(self, value): self.value = value
 
         app = object.__new__(orca_input.App)
+        app.program_var = MutableVar("ORCA")
+        app.functional_var = MutableVar("B3LYP")
+        app.force_field_enabled_var = MutableVar(False)
         app.interaction_thermo_var = MutableVar(True)
         with mock.patch.object(orca_input.messagebox, "askyesno", return_value=False) as confirmation:
             app._confirm_interaction_thermochemistry()
@@ -1194,6 +1220,23 @@ $$$$
         with mock.patch.object(orca_input.messagebox, "askyesno", return_value=True):
             app._confirm_interaction_thermochemistry()
         self.assertTrue(app.interaction_thermo_var.get())
+
+        app.force_field_enabled_var.set(True)
+        with mock.patch.object(orca_input.messagebox, "showwarning") as alert, mock.patch.object(
+            orca_input.messagebox, "askyesno"
+        ) as confirmation:
+            app._confirm_interaction_thermochemistry()
+        alert.assert_called_once()
+        confirmation.assert_not_called()
+        self.assertFalse(app.interaction_thermo_var.get())
+
+        with mock.patch.object(orca_input.messagebox, "showwarning") as alert:
+            app.launch_td_dft()
+        alert.assert_called_once()
+        with self.assertRaisesRegex(ValueError, "TD-DFT is unavailable"):
+            app.run_strict_tddft_workflow("unused", {})
+        with self.assertRaisesRegex(ValueError, "TD-DFT is unavailable"):
+            app.apply_tddft_from_module("", {})
 
     def test_input_and_monitor_search_is_case_insensitive(self):
         text = "SCF iteration 1\nEnergy\nscf iteration 2\n"
