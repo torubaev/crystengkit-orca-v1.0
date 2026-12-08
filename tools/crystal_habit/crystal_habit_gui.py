@@ -285,6 +285,15 @@ class CrystalHabitApp(ttk.Frame):
         configure_builder_ui_style(self.host_window)
         style = ttk.Style(self.host_window)
         style.map("Primary.TButton", background=[("active", "#3b94df"), ("pressed", "#1f68a8")], foreground=[("active", "#ffffff")])
+        style.configure(
+            "CrystalHabitRun.TButton", background="#1e3a5f", foreground="#f8fafc",
+            padding=(12, 8), font=("Segoe UI", 9, "bold"),
+        )
+        style.map(
+            "CrystalHabitRun.TButton",
+            background=[("disabled", "#1e3a5f"), ("active", "#2a4b75")],
+            foreground=[("disabled", "#d7e1ee"), ("active", "#f8fafc")],
+        )
         style.configure("Danger.TButton", background="#b91c1c", foreground="#ffffff", padding=(12, 8), font=("Segoe UI", 9, "bold"))
         style.map(
             "Danger.TButton",
@@ -322,10 +331,20 @@ class CrystalHabitApp(ttk.Frame):
         body.grid(row=body_row, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1, uniform="cols")
         body.columnconfigure(1, weight=1, uniform="cols")
-        body.rowconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
 
-        setup = ttk.LabelFrame(body, text="Calculation setup")
-        setup.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
+        left = ttk.Frame(body)
+        right = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        left.columnconfigure(0, weight=1, uniform="setup")
+        left.columnconfigure(1, weight=1, uniform="setup")
+        left.rowconfigure(1, weight=1)
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+
+        setup = ttk.LabelFrame(left, text="Calculation setup")
+        setup.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
         setup.columnconfigure(1, weight=1)
         self._path_row(setup, 0, "CIF file", self.cif_var, self._browse_cif)
         ttk.Button(setup, text="Preview", command=self.launch_structure_viewer).grid(row=0, column=3, padx=4, pady=5)
@@ -335,22 +354,30 @@ class CrystalHabitApp(ttk.Frame):
             row=2, column=1, sticky="w", padx=4, pady=5
         )
 
-        solvent_box = ttk.LabelFrame(body, text="Solvents")
-        solvent_box.grid(row=1, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
-        ttk.Label(solvent_box, text="Choose or type a solvent:").grid(row=0, column=0, sticky="w", padx=5, pady=(2, 3))
+        solvent_box = ttk.LabelFrame(left, text="Solvents")
+        solvent_box.grid(row=1, column=0, sticky="nsew", padx=(0, 4))
+        ttk.Label(solvent_box, text="Choose or type a solvent:").grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=5, pady=(2, 3)
+        )
         self.solvent_combo = ttk.Combobox(
             solvent_box,
             textvariable=self.solvent_entry_var,
             values=[key for _, key in SOLVENTS],
             state="normal",
+            width=12,
         )
-        self.solvent_combo.grid(row=0, column=1, sticky="ew", padx=5, pady=(2, 3))
+        self.solvent_combo.grid(row=1, column=0, sticky="ew", padx=5, pady=(2, 3))
         self.solvent_combo.bind("<Return>", lambda _event: self.add_solvent())
-        ttk.Button(solvent_box, text="Add", command=self.add_solvent).grid(row=0, column=2, padx=5, pady=(2, 3))
+        ttk.Button(solvent_box, text="Add", command=self.add_solvent).grid(row=1, column=1, padx=5, pady=(2, 3))
 
+        added_solvents = ttk.LabelFrame(solvent_box, text="Added solvents")
+        added_solvents.grid(row=2, column=0, columnspan=2, sticky="nsew", padx=5, pady=(2, 5))
+        added_solvents.columnconfigure(0, weight=1)
+        added_solvents.rowconfigure(0, weight=1)
         self.solvent_list = tk.Listbox(
-            solvent_box,
-            height=3,
+            added_solvents,
+            height=8,
+            width=12,
             exportselection=False,
             bg="#ffffff",
             fg="#263348",
@@ -360,16 +387,19 @@ class CrystalHabitApp(ttk.Frame):
             relief="solid",
             borderwidth=1,
         )
-        self.solvent_list.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=5, pady=(2, 2))
+        self.solvent_list.grid(row=0, column=0, sticky="nsew")
+        solvent_scroll = ttk.Scrollbar(added_solvents, orient="vertical", command=self.solvent_list.yview)
+        solvent_scroll.grid(row=0, column=1, sticky="ns")
+        self.solvent_list.configure(yscrollcommand=solvent_scroll.set)
         solvent_actions = ttk.Frame(solvent_box, style="Panel.TFrame")
-        solvent_actions.grid(row=1, column=2, sticky="ns", padx=5, pady=2)
-        ttk.Button(solvent_actions, text="Remove", command=self.remove_solvent).pack(fill="x")
-        ttk.Button(solvent_actions, text="Clear", command=lambda: self.solvent_list.delete(0, "end")).pack(fill="x", pady=(4, 0))
-        solvent_box.columnconfigure(1, weight=1)
-        solvent_box.rowconfigure(1, weight=1)
+        solvent_actions.grid(row=3, column=0, columnspan=2, sticky="ew", padx=5, pady=(0, 5))
+        ttk.Button(solvent_actions, text="Remove", command=self.remove_solvent).pack(side="left")
+        ttk.Button(solvent_actions, text="Clear", command=lambda: self.solvent_list.delete(0, "end")).pack(side="left", padx=(4, 0))
+        solvent_box.columnconfigure(0, weight=1)
+        solvent_box.rowconfigure(2, weight=1)
 
-        parameters = ttk.LabelFrame(body, text="Parameters")
-        parameters.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=(6, 0), pady=(0, 8))
+        parameters = ttk.LabelFrame(left, text="Parameters")
+        parameters.grid(row=1, column=1, sticky="new", padx=(4, 0))
         fields = [
             ("Interaction model", self.model_var, ("ce-1p", "ce-2p", "ce-b3lyp", "ce-hf", "gfn2")),
             ("Solvation model", self.solvation_var, ("smd", "cosmo-rs", "none")),
@@ -380,17 +410,22 @@ class CrystalHabitApp(ttk.Frame):
             ("CrystoGen iterations", self.iterations_var, None),
             ("Maximum memory (MB)", self.memory_var, None),
         ]
-        for row, (label, var, values) in enumerate(fields):
-            ttk.Label(parameters, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=4)
-            widget = ttk.Combobox(parameters, textvariable=var, values=values, state="readonly") if values else ttk.Entry(parameters, textvariable=var)
-            widget.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
-            parameters.grid_rowconfigure(row, minsize=25)
+        for index, (label, var, values) in enumerate(fields):
+            row, column = divmod(index, 2)
+            ttk.Label(parameters, text=label, wraplength=100).grid(row=2 * row, column=column, sticky="sw", padx=4, pady=(3, 0))
+            if values:
+                widget = ttk.Combobox(parameters, textvariable=var, values=values, state="readonly", width=10)
+            else:
+                widget = ttk.Entry(parameters, textvariable=var, width=9)
+            widget.grid(row=2 * row + 1, column=column, sticky="w", padx=4, pady=(0, 4))
+        parameters.columnconfigure(0, weight=1)
         parameters.columnconfigure(1, weight=1)
-        ttk.Button(parameters, text="Program paths…", command=self._program_paths).grid(row=len(fields), column=0, columnspan=2, sticky="ew", padx=4, pady=(4, 1))
+        ttk.Button(parameters, text="Program paths…", command=self._program_paths).grid(
+            row=len(fields), column=0, columnspan=2, sticky="w", padx=4, pady=(4, 1)
+        )
 
-        monitor = ttk.LabelFrame(body, text="Computation monitor")
-        monitor.grid(row=2, column=0, columnspan=2, sticky="nsew")
-        body.rowconfigure(2, weight=2)
+        monitor = ttk.LabelFrame(right, text="Computation monitor")
+        monitor.grid(row=0, column=0, sticky="nsew")
         monitor.columnconfigure(0, weight=1)
         monitor.rowconfigure(3, weight=1)
 
@@ -414,19 +449,34 @@ class CrystalHabitApp(ttk.Frame):
 
         buttons = ttk.Frame(monitor, style="Panel.TFrame")
         buttons.grid(row=2, column=0, sticky="ew", pady=(3, 6))
-        self.run_button = ttk.Button(buttons, text="Run calculation", style="Primary.TButton", command=self.start)
-        self.run_button.pack(side="left")
+        self.run_button = ttk.Button(buttons, text="Run calculation", style="CrystalHabitRun.TButton", command=self.start)
         self.stop_button = ttk.Button(buttons, text="Stop", style="Danger.TButton", command=self.stop, state="disabled")
-        self.stop_button.pack(side="left", padx=7)
-        ttk.Button(buttons, text="Open results folder", command=self.open_results).pack(side="left", padx=4)
-        self.report_button = ttk.Button(buttons, text="Show summary report", command=self.open_summary_report, state="disabled")
-        self.report_button.pack(side="left", padx=4)
+        results_button = ttk.Button(buttons, text="Results folder", command=self.open_results)
+        self.report_button = ttk.Button(buttons, text="Summary report", command=self.open_summary_report, state="disabled")
         self.aspects_button = ttk.Button(buttons, text="Open in CGAspects", command=self.open_cgaspects, state="disabled")
-        self.aspects_button.pack(side="left", padx=4)
-        ttk.Button(buttons, text="Clear log", command=lambda: self.log.delete("1.0", "end")).pack(side="right")
+        clear_button = ttk.Button(buttons, text="Clear log", command=lambda: self.log.delete("1.0", "end"))
+        for index, button in enumerate((
+            self.run_button, self.stop_button, clear_button,
+            results_button, self.report_button, self.aspects_button,
+        )):
+            row, column = divmod(index, 3)
+            buttons.columnconfigure(column, weight=1)
+            button.grid(row=row, column=column, sticky="ew", padx=2, pady=2)
 
-        self.log = tk.Text(monitor, wrap="none", bg="#ffffff", fg="#172033", insertbackground="#172033", relief="solid", borderwidth=1, font=("Consolas", 9))
-        self.log.grid(row=3, column=0, sticky="nsew")
+        log_frame = ttk.Frame(monitor)
+        log_frame.grid(row=3, column=0, sticky="nsew")
+        log_frame.columnconfigure(0, weight=1)
+        log_frame.rowconfigure(0, weight=1)
+        self.log = tk.Text(
+            log_frame, wrap="none", width=1, height=10, bg="#ffffff", fg="#172033",
+            insertbackground="#172033", relief="solid", borderwidth=1, font=("Consolas", 9),
+        )
+        self.log.grid(row=0, column=0, sticky="nsew")
+        log_vertical = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
+        log_horizontal = ttk.Scrollbar(log_frame, orient="horizontal", command=self.log.xview)
+        log_vertical.grid(row=0, column=1, sticky="ns")
+        log_horizontal.grid(row=1, column=0, sticky="ew")
+        self.log.configure(yscrollcommand=log_vertical.set, xscrollcommand=log_horizontal.set)
         self.log.tag_configure("error", foreground="#b91c1c")
         self.log.tag_configure("success", foreground="#047857")
 
@@ -981,9 +1031,9 @@ class CrystalHabitApp(ttk.Frame):
                 self._emit("log", line)
                 match = re.search(r"(\d+)/(\d+)\s+(\d+)%", line)
                 if match:
-                    within = int(match.group(3)) / 100
-                    overall = ((index + within * 0.5) / total) * 100
-                    self._emit("progress", (overall, f"CrystalClear dimer {match.group(1)}/{match.group(2)}"))
+                    completed, count = int(match.group(1)), int(match.group(2))
+                    if count > 0:
+                        self._emit("progress", (100 * min(completed, count) / count, f"CrystalClear dimer {completed}/{count}"))
                 match = re.search(r"Completed solvent comparison:\s*(.+)$", line.strip())
                 if match:
                     completed_root = Path(match.group(1).strip())
@@ -1043,9 +1093,7 @@ class CrystalHabitApp(ttk.Frame):
                     match = re.search(r"Iterations\s+(\d+)", line)
                     if match:
                         current = min(int(match.group(1)), iterations)
-                        within = current / iterations
-                        overall = ((index + 0.5 + within * 0.5) / total) * 100
-                        self._emit("progress", (overall, f"CrystoGen {current:,}/{iterations:,}"))
+                        self._emit("progress", (100 * current / iterations, f"CrystoGen {current:,}/{iterations:,}"))
             if self.process and self.process.returncode != 0:
                 raise RuntimeError(f"Crystal Grower failed for {solvent}.")
             # Copy the completed working files before validation so diagnostics
@@ -1099,6 +1147,8 @@ class CrystalHabitApp(ttk.Frame):
                     self.log.see("end")
                 elif kind == "stage":
                     self.stage_var.set(str(value))
+                    self.progress_var.set(0)
+                    self.progress_text_var.set("Waiting for progress")
                 elif kind == "solvent":
                     self.solvent_status_var.set(str(value))
                 elif kind == "progress":
