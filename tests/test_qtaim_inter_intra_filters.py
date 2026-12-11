@@ -46,6 +46,20 @@ def test_bond_path_scope_uses_path_endpoints():
     assert qtaim.qtaim_scope_visible("intramolecular", False, True) is True
 
 
+def test_associated_path_scope_overrides_misleading_nearest_atom_bcp_scope():
+    atoms = _two_fragments()
+    fragment_ids = qtaim.molecular_fragment_ids(atoms, [(0, 1), (2, 3)])
+    cp = qtaim.CriticalPoint(9, "(3,-1)", 0.60, 0.0, 0.0)
+    path = qtaim.BondPath(
+        1,
+        [(0.74, 0.0, 0.0), (0.60, 0.0, 0.0), (5.00, 0.0, 0.0)],
+        bcp_index=9,
+    )
+
+    assert qtaim.bcp_scope(cp, atoms, fragment_ids) == "intramolecular"
+    assert qtaim.bcp_scope_map_from_paths([path], [cp], atoms, fragment_ids)[9] == "intermolecular"
+
+
 def test_both_scope_checkboxes_default_to_enabled():
     source = MODULE_PATH.read_text(encoding="utf-8")
     assert "self.show_intermolecular_bcp_paths = tk.BooleanVar(value=True)" in source
@@ -68,6 +82,42 @@ def test_energy_label_mapper_is_forced_to_place_overlapping_labels():
 
     assert qtaim.force_place_all_point_labels(actor) is True
     assert actor.mapper.place_all is True
+
+
+def test_energy_labels_use_independent_actors_to_prevent_batch_culling():
+    class Mapper:
+        def PlaceAllLabelsOn(self):
+            pass
+
+    class Actor:
+        mapper = Mapper()
+
+        def __init__(self):
+            self.visible = True
+
+        def SetVisibility(self, visible):
+            self.visible = bool(visible)
+
+    class Plotter:
+        def __init__(self):
+            self.calls = []
+
+        def add_point_labels(self, points, labels, **kwargs):
+            self.calls.append((points, labels, kwargs))
+            return Actor()
+
+    plotter = Plotter()
+    group = qtaim.add_independent_point_labels(
+        plotter,
+        [(0, 0, 0), (0.01, 0, 0)],
+        ["-10 kJ/mol", "-11 kJ/mol"],
+        always_visible=True,
+    )
+
+    assert len(plotter.calls) == 2
+    assert all(len(points) == len(labels) == 1 for points, labels, _kwargs in plotter.calls)
+    group.SetVisibility(False)
+    assert all(actor.visible is False for actor in group.actors)
 
 
 def test_cp_type_checkboxes_explicitly_refresh_and_controls_scroll():

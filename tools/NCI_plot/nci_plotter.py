@@ -424,6 +424,65 @@ HQ_BACKGROUND_TOP = {
 }
 
 
+def add_nci_molecule_layer(
+    plotter,
+    atom_numbers,
+    atom_coords,
+    *,
+    show_bonds: bool = True,
+    atom_scale: float = 1.0,
+    bond_radius: float = 0.075,
+) -> None:
+    """Draw the canonical NCI/QTAIM ball-and-stick molecule layer."""
+    import pyvista as pv
+
+    numbers = list(atom_numbers)
+    coords = np.asarray(atom_coords, dtype=float)
+    if show_bonds:
+        for i in range(len(numbers)):
+            for j in range(i + 1, len(numbers)):
+                distance = float(np.linalg.norm(coords[i] - coords[j]))
+                cutoff = 1.20 * (
+                    COVALENT_RADII.get(int(numbers[i]), 0.77)
+                    + COVALENT_RADII.get(int(numbers[j]), 0.77)
+                )
+                if not (0.35 < distance < cutoff):
+                    continue
+                p1, p2 = coords[i], coords[j]
+                midpoint = (p1 + p2) / 2.0
+                for a, b, number in ((p1, midpoint, numbers[i]), (midpoint, p2, numbers[j])):
+                    direction = b - a
+                    length = float(np.linalg.norm(direction))
+                    if length <= 0:
+                        continue
+                    color = "#8E8E8E" if int(number) in {1, 6} else ATOM_COLORS.get(int(number), "#E95FA5")
+                    cylinder = pv.Cylinder(
+                        center=tuple(float(value) for value in (a + b) / 2.0),
+                        direction=tuple(float(value) for value in direction / length),
+                        radius=float(bond_radius),
+                        height=length,
+                        resolution=HQ_BOND_RESOLUTION,
+                        capping=True,
+                    )
+                    add_mesh_safe(plotter, cylinder, color=color, opacity=1.0, **molecule_material_parameters())
+
+    scale = max(0.2, float(atom_scale))
+    for number, coord in zip(numbers, coords):
+        radius = float(np.clip(COVALENT_RADII.get(int(number), 0.77) * 0.42 * scale, 0.16, 0.55))
+        sphere = pv.Sphere(
+            radius=radius,
+            center=tuple(float(value) for value in coord),
+            theta_resolution=HQ_ATOM_RESOLUTION,
+            phi_resolution=HQ_ATOM_RESOLUTION,
+        )
+        add_mesh_safe(
+            plotter, sphere,
+            color=ATOM_COLORS.get(int(number), "#E95FA5"),
+            opacity=1.0,
+            **molecule_material_parameters(),
+        )
+
+
 def contrast_text_color(background: str) -> str:
     colors = {
         "white": "black",

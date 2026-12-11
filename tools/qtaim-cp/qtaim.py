@@ -353,6 +353,30 @@ def force_place_all_point_labels(actor) -> bool:
             return False
 
 
+class PointLabelActorGroup:
+    """Apply visibility changes to labels rendered as independent VTK actors."""
+
+    def __init__(self, actors):
+        self.actors = [actor for actor in actors if actor is not None]
+
+    def SetVisibility(self, visible) -> None:
+        for actor in self.actors:
+            try:
+                actor.SetVisibility(bool(visible))
+            except Exception:
+                pass
+
+
+def add_independent_point_labels(plotter, points, labels, **kwargs):
+    """Render one label per actor so VTK cannot cull sibling CP labels."""
+    actors = []
+    for point, label in zip(points, labels):
+        actor = plotter.add_point_labels([point], [label], **kwargs)
+        force_place_all_point_labels(actor)
+        actors.append(actor)
+    return PointLabelActorGroup(actors)
+
+
 def read_atoms_from_wfn(path: Path) -> List[Atom]:
     """
     Basic WFN atom parser.
@@ -2156,6 +2180,29 @@ def _bond_path_associated_cp(
     return cp if distance <= tolerance else None
 
 
+def bcp_scope_map_from_paths(
+    bond_paths: List[BondPath],
+    cps: List[CriticalPoint],
+    atoms: List[Atom],
+    fragment_ids: List[int],
+) -> Dict[int, str]:
+    """Classify BCPs from associated path endpoints instead of nearest atoms."""
+    if not bond_paths or not cps or not atoms or not fragment_ids:
+        return {}
+    bcps = [cp for cp in cps if normalize_cp_type(cp.cp_type) == "(3,-1)"]
+    typical_step = _typical_path_step(bond_paths)
+    tolerance = max(0.12, min(0.60, typical_step * 3.0 if typical_step else 0.30))
+    scopes: Dict[int, str] = {}
+    for path in bond_paths:
+        cp = _bond_path_associated_cp(path, bcps, tolerance)
+        if cp is None:
+            continue
+        scope = bond_path_scope(path, atoms, fragment_ids)
+        if scope != "unknown":
+            scopes[cp.index] = scope
+    return scopes
+
+
 def filter_bond_paths_by_visible_cp_types(
     bond_paths: List[BondPath],
     cps: List[CriticalPoint],
@@ -2289,6 +2336,9 @@ def draw_qtaim_scene(
     label_points = []
     label_text = []
     energy_labels_visible = False
+    path_scope_by_bcp = bcp_scope_map_from_paths(
+        bond_paths or [], cps, atoms, fragment_ids
+    )
 
     visible_cp_count = 0
     for cp in cps:
@@ -2298,7 +2348,7 @@ def draw_qtaim_scene(
         if cpt == "(3,-1)" and not bcp_visible_by_strength(cp, show_covalent_bcp, show_non_covalent_bcp, bcp_rho_threshold):
             continue
         if cpt == "(3,-1)":
-            scope = bcp_scope(cp, atoms, fragment_ids)
+            scope = path_scope_by_bcp.get(cp.index, bcp_scope(cp, atoms, fragment_ids))
             if scope == "intermolecular" and not show_intermolecular_bcp_paths:
                 continue
             if scope == "intramolecular" and not show_intramolecular_bcp_paths:
@@ -2351,16 +2401,18 @@ def draw_qtaim_scene(
     if (show_labels or show_cp_energy) and label_points:
         label_color = contrast_text_color(background)
         label_shape_color = "black" if label_color == "white" else "white"
-        label_actor = plotter.add_point_labels(
-            label_points,
-            label_text,
+        label_kwargs = dict(
             font_size=16,
             text_color=label_color,
             shape_color=label_shape_color,
             shape_opacity=0.45,
             always_visible=True,
         )
-        force_place_all_point_labels(label_actor)
+        if show_cp_energy:
+            add_independent_point_labels(plotter, label_points, label_text, **label_kwargs)
+        else:
+            label_actor = plotter.add_point_labels(label_points, label_text, **label_kwargs)
+            force_place_all_point_labels(label_actor)
         if energy_labels_visible:
             plotter.add_text(
                 BCP_ENERGY_HEADER,
@@ -3726,10 +3778,16 @@ class QTAIMGui(ttk.Frame):
 
     def _bcp_manager_lines(self) -> List[str]:
         fragment_ids = molecular_fragment_ids(self.atoms) if self.atoms else []
+        path_scope_by_bcp = bcp_scope_map_from_paths(
+            self.bond_paths, self.cps, self.atoms, fragment_ids
+        )
         unit = self.cp_energy_unit.get()
         lines = []
         for cp in sorted(self._visible_bcps_for_management(), key=lambda item: item.index):
-            scope = bcp_scope(cp, self.atoms, fragment_ids) if fragment_ids else "unknown"
+            scope = path_scope_by_bcp.get(
+                cp.index,
+                bcp_scope(cp, self.atoms, fragment_ids) if fragment_ids else "unknown",
+            )
             energy = format_cp_energy_label(cp, unit) or "unavailable"
             lines.append(f"{cp.index}\t{scope}\t{energy}")
         return self._sorted_bcp_manager_rows(lines)
@@ -3763,6 +3821,9 @@ class QTAIMGui(ttk.Frame):
 
     def _visible_bcps_for_management(self) -> List[CriticalPoint]:
         fragment_ids = molecular_fragment_ids(self.atoms) if self.atoms else []
+        path_scope_by_bcp = bcp_scope_map_from_paths(
+            self.bond_paths, self.cps, self.atoms, fragment_ids
+        )
         visible = []
         for cp in self.cps:
             if normalize_cp_type(cp.cp_type) != "(3,-1)":
@@ -3774,7 +3835,10 @@ class QTAIMGui(ttk.Frame):
                 DEFAULT_BCP_COVALENT_RHO_THRESHOLD,
             ):
                 continue
-            scope = bcp_scope(cp, self.atoms, fragment_ids) if fragment_ids else "unknown"
+            scope = path_scope_by_bcp.get(
+                cp.index,
+                bcp_scope(cp, self.atoms, fragment_ids) if fragment_ids else "unknown",
+            )
             if not qtaim_scope_visible(
                 scope,
                 bool(self.show_intermolecular_bcp_paths.get()),
@@ -4321,6 +4385,16 @@ class QTAIMGui(ttk.Frame):
                 image_size = tuple(int(v) for v in self.plotter.window_size)
             if image_size:
                 command.extend(["--image-width", str(image_size[0]), "--image-height", str(image_size[1])])
+
+            if self.is_plotter_alive():
+                try:
+                    camera = self.plotter.camera_position
+                    camera_values = [float(value) for vector in camera for value in vector]
+                    if len(camera_values) == 9:
+                        command.append("--camera-position")
+                        command.extend(str(value) for value in camera_values)
+                except Exception:
+                    pass
 
             command.extend([
                 "--background", str(self.background.get()),

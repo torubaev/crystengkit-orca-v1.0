@@ -78,6 +78,23 @@ def test_overlay_bond_paths_honor_qtaim_color_and_width():
     assert plotter.actor.property.color == overlay.color_to_rgb01("#123456")
 
 
+def test_overlay_molecule_delegates_to_canonical_nci_layer():
+    overlay = load_overlay_module()
+    calls = []
+    nci = SimpleNamespace(
+        add_nci_molecule_layer=lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+
+    overlay.add_molecule(
+        object(), nci, [1, 6], [(0, 0, 0), (1, 0, 0)],
+        show_bonds=True, atom_scale=0.38, bond_radius=0.075,
+    )
+
+    assert len(calls) == 1
+    assert calls[0][1]["atom_scale"] == 1.0
+    assert calls[0][1]["bond_radius"] == 0.075
+
+
 def test_overlay_critical_points_honor_qtaim_color_map(monkeypatch):
     overlay = load_overlay_module()
     monkeypatch.setattr(overlay, "pv", SimpleNamespace(Sphere=lambda **kwargs: kwargs))

@@ -645,20 +645,37 @@ def configure_hq_scene_lights(plotter, extent: float) -> None:
 
 
 def add_molecule(plotter, nci_module, atom_numbers, atom_coords, show_bonds=True, atom_scale=1.0, bond_radius=0.075):
+    canonical_layer = getattr(nci_module, "add_nci_molecule_layer", None)
+    if callable(canonical_layer):
+        canonical_layer(
+            plotter,
+            atom_numbers,
+            atom_coords,
+            show_bonds=show_bonds,
+            atom_scale=max(0.2, float(atom_scale) / 0.38),
+            bond_radius=bond_radius,
+        )
+        return
     atom_colors = getattr(nci_module, "ATOM_COLORS", {})
     covalent_radii = getattr(nci_module, "COVALENT_RADII", {})
 
     def atom_color(z: int) -> str:
-        symbol = ELEMENT_SYMBOLS.get(int(z), "")
-        return BUILDER_ATOM_COLORS.get(symbol, atom_colors.get(int(z), "#E95FA5"))
+        return atom_colors.get(int(z), "#E95FA5")
 
     def bond_end_color(z: int) -> str:
         symbol = ELEMENT_SYMBOLS.get(int(z), "")
         return "#8E8E8E" if symbol in {"C", "H"} else atom_color(z)
 
     def covalent_radius(z: int) -> float:
-        symbol = ELEMENT_SYMBOLS.get(int(z), "")
-        return float(BUILDER_COVALENT_RADII.get(symbol, covalent_radii.get(int(z), 0.77)))
+        return float(covalent_radii.get(int(z), 0.77))
+
+    def add_nci_molecule_mesh(mesh, color: str) -> None:
+        add_safe = getattr(nci_module, "add_mesh_safe", None)
+        material = getattr(nci_module, "molecule_material_parameters", None)
+        if callable(add_safe) and callable(material):
+            add_safe(plotter, mesh, color=color, opacity=1.0, **material())
+        else:
+            add_mesh_material(plotter, mesh, color=color, opacity=1.0)
 
     if show_bonds:
         for i in range(len(atom_numbers)):
@@ -673,18 +690,18 @@ def add_molecule(plotter, nci_module, atom_numbers, atom_coords, show_bonds=True
                 for a, b, color in ((p1, mid, bond_end_color(atom_numbers[i])), (mid, p2, bond_end_color(atom_numbers[j]))):
                     cyl = cylinder_between(a, b, radius=bond_radius, color=color)
                     if cyl is not None:
-                        add_mesh_material(plotter, cyl, color=color, opacity=1.0)
+                        add_nci_molecule_mesh(cyl, color)
 
     for z, coord in zip(atom_numbers, atom_coords):
         scale = max(0.2, float(atom_scale) / 0.38)
-        radius = float(np.clip(covalent_radius(int(z)) * 0.34 * scale, 0.12, 0.48))
+        radius = float(np.clip(covalent_radius(int(z)) * 0.42 * scale, 0.16, 0.55))
         sphere = pv.Sphere(
             radius=radius,
             center=tuple(float(x) for x in coord),
             theta_resolution=HQ_ATOM_RESOLUTION,
             phi_resolution=HQ_ATOM_RESOLUTION,
         )
-        add_mesh_material(plotter, sphere, color=atom_color(int(z)), opacity=1.0)
+        add_nci_molecule_mesh(sphere, atom_color(int(z)))
 
 
 def normalize_cp_type(qtaim_module, cp_type: str) -> str:
@@ -860,9 +877,7 @@ def add_qtaim_bcps(
     energy_header_actor = None
     unavailable_actor = None
     if energy_labels_visible:
-        energy_actor = plotter.add_point_labels(
-            energy_points,
-            energy_text,
+        energy_kwargs = dict(
             font_size=13,
             text_color=label_color,
             shape_color=label_shape_color,
@@ -870,9 +885,11 @@ def add_qtaim_bcps(
             always_visible=True,
             name="bcp_energy_labels",
         )
-        force_all_labels = getattr(qtaim_module, "force_place_all_point_labels", None)
-        if callable(force_all_labels):
-            force_all_labels(energy_actor)
+        add_independent = getattr(qtaim_module, "add_independent_point_labels", None)
+        if callable(add_independent):
+            energy_actor = add_independent(plotter, energy_points, energy_text, **energy_kwargs)
+        else:
+            energy_actor = plotter.add_point_labels(energy_points, energy_text, **energy_kwargs)
         energy_header_actor = plotter.add_text(
                 qtaim_module.BCP_ENERGY_HEADER,
                 position="upper_left",
@@ -1252,6 +1269,7 @@ def build_overlay(
     save_path: Optional[Path] = None,
     show_window: bool = True,
     parent_window: Optional[tk.Misc] = None,
+    camera_position: Optional[tuple] = None,
 ) -> None:
     nci_module = load_nci_module()
     qtaim_module = load_qtaim_module()
@@ -1265,23 +1283,13 @@ def build_overlay(
 
     plotter = pv.Plotter(window_size=window_size or screen_fraction_window_size(1400, 950))
     try:
-        plotter.set_background(background, top=HQ_BACKGROUND_TOP.get(str(background).strip().lower()))
-    except Exception:
-        plotter.set_background(background)
-    try:
-        plotter.enable_depth_peeling(number_of_peels=8, occlusion_ratio=0.0)
-    except Exception:
-        pass
-    try:
-        plotter.renderer.SetTwoSidedLighting(True)
-    except Exception:
-        pass
-    try:
         atom_bounds = np.asarray(rdg_cube.atom_coords, dtype=float)
         extent = float(np.linalg.norm(np.ptp(atom_bounds, axis=0))) if atom_bounds.size else 1.0
     except Exception:
         extent = 1.0
-    configure_hq_scene_lights(plotter, extent)
+    nci_module.configure_pyvista_defaults(
+        pv, plotter, background=background, extent=extent
+    )
     text_color = contrast_text_color(background)
 
     nci_surface_count = 0
@@ -1307,16 +1315,22 @@ def build_overlay(
             smooth_shading=False,
             show_scalar_bar=True,
             scalar_bar_args={
-                "title": "sign(lambda2)rho",
+                "title": getattr(nci_module, "NCI_SCALAR_BAR_TITLE", "sign(lambda2)rho"),
                 "vertical": True,
                 "position_x": 0.86,
                 "position_y": 0.15,
                 "height": 0.70,
                 "width": 0.08,
                 "color": text_color,
+                "title_font_size": 16,
+                "label_font_size": 12,
             },
         )
-        set_scalar_bar_text_color(plotter, text_color, "sign(lambda2)rho")
+        set_scalar_bar_text_color(
+            plotter,
+            text_color,
+            getattr(nci_module, "NCI_SCALAR_BAR_TITLE", "sign(lambda2)rho"),
+        )
         nci_surface_count = 1
 
     if show_molecule:
@@ -1422,7 +1436,13 @@ def build_overlay(
         font_size=10,
         color=text_color,
     )
-    plotter.reset_camera()
+    if camera_position is not None:
+        try:
+            plotter.camera_position = camera_position
+        except Exception:
+            plotter.reset_camera()
+    else:
+        plotter.reset_camera()
 
     def save_current_view(path: Optional[Path] = None) -> None:
         target = path
@@ -1922,6 +1942,11 @@ def parse_args():
     parser.add_argument("--bond-radius", type=float, default=float_setting(qtaim_graphics, "bond_radius", 0.075))
     parser.add_argument("--image-width", type=int)
     parser.add_argument("--image-height", type=int)
+    parser.add_argument(
+        "--camera-position", type=float, nargs=9,
+        metavar=("PX", "PY", "PZ", "FX", "FY", "FZ", "UX", "UY", "UZ"),
+        help="Camera position, focal point, and view-up vector inherited from QTAIM.",
+    )
     return parser.parse_args()
 
 
@@ -1929,6 +1954,13 @@ def cli_window_size(args) -> Optional[tuple[int, int]]:
     if args.image_width and args.image_height and args.image_width > 0 and args.image_height > 0:
         return (int(args.image_width), int(args.image_height))
     return None
+
+
+def cli_camera_position(args) -> Optional[tuple]:
+    values = getattr(args, "camera_position", None)
+    if not values or len(values) != 9:
+        return None
+    return (tuple(values[0:3]), tuple(values[3:6]), tuple(values[6:9]))
 
 
 def choose_wavefunction_file() -> Optional[Path]:
@@ -2010,6 +2042,7 @@ def run_from_wavefunction(wavefunction_file: Path, args) -> bool:
         "cp_colors": dict(qtaim_graphics.get("cp_colors") or CP_COLORS),
         "bond_path_color": str_setting(qtaim_graphics, "bond_path_color", "yellow"),
         "bond_path_width": float_setting(qtaim_graphics, "bond_path_width", 6.0),
+        "camera_position": cli_camera_position(args),
     }
     if args.no_gui:
         build_overlay(**build_kwargs)
@@ -2099,6 +2132,7 @@ def main():
             cp_colors=dict(qtaim_graphics.get("cp_colors") or CP_COLORS),
             bond_path_color=str_setting(qtaim_graphics, "bond_path_color", "yellow"),
             bond_path_width=float_setting(qtaim_graphics, "bond_path_width", 6.0),
+            camera_position=cli_camera_position(args),
         )
         return
 

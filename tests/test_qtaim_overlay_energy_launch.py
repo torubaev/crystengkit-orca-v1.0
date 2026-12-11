@@ -17,6 +17,7 @@ def test_qtaim_launcher_forwards_energy_visibility_and_unit():
     }
     assert "--show-bcp-energy" in literals
     assert "--cp-energy-unit" in literals
+    assert "--camera-position" in literals
     calls = [
         node
         for node in ast.walk(method)
