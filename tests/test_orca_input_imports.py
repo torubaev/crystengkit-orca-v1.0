@@ -545,7 +545,7 @@ class ImportHelperTests(unittest.TestCase):
             app.preview_text = Preview(orca_text)
             app.get_preview_text = lambda: app.preview_text.content
             app.synchronize_input_preview = lambda: orca_text
-            app.suggest_input_save_path = lambda: str(Path(tmpdir) / "water.inp")
+            app.suggest_input_save_path = lambda _text="": str(Path(tmpdir) / "water.inp")
             app._confirm_tddft_memory_risk = lambda: None
             app._show_output_mode = lambda _mode: None
             app.append_monitor = lambda _line: None
@@ -581,7 +581,7 @@ class ImportHelperTests(unittest.TestCase):
             app.synchronize_input_preview = mock.Mock(
                 side_effect=AssertionError("manual preview must not be regenerated while saving")
             )
-            app.suggest_input_save_path = lambda: str(Path(tmpdir) / "water.inp")
+            app.suggest_input_save_path = lambda _text="": str(Path(tmpdir) / "water.inp")
             app._confirm_tddft_memory_risk = lambda: None
             app._show_output_mode = lambda _mode: None
             app.append_monitor = lambda _line: None
@@ -1154,6 +1154,75 @@ $$$$
                 text = orca_input.generate_orca(dict(data, functional=method), structure, None)
                 self.assertEqual(text.splitlines()[0], f"! {method} SP")
 
+        for frozen in ([], [0], [1], [0, 1]):
+            with self.subTest(frozen=frozen):
+                text = orca_input.generate_orca(
+                    dict(data, functional="Native-XTB2", job_opt=True, fragment_frozen_indices=frozen),
+                    structure, None,
+                )
+                self.assertIn(" SP" if len(frozen) == 2 else " Opt", text.splitlines()[0])
+                for index in range(2):
+                    self.assertEqual(f"{{ C {index} C }}" in text, frozen == [index])
+        text = orca_input.generate_orca(
+            dict(data, functional="Native-XTB2 ALPB(Water)", job_opt=True,
+                 fragment_frozen_indices=[0], extra="%geom Constraints\n{ C 0 C }\nend\nend"),
+            structure, None,
+        )
+        self.assertIn("Native-XTB2 ALPB(Water) Opt", text)
+        self.assertEqual(text.count("%geom"), 1)
+        self.assertEqual(text.count("{ C 0 C }"), 1)
+        for rigid in ([1], [2], [1, 2]):
+            with self.subTest(rigid=rigid):
+                options = dict(data, functional="Native-XTB2", rigid_fragments=rigid,
+                               rigid_fragment_groups=[[0], [1]])
+                opt = orca_input.generate_orca(dict(options, job_opt=True), structure, None)
+                self.assertIn("RigidFrags {" + " ".join(map(str, rigid)) + "} end", opt)
+                self.assertIn("He(1)", opt)
+                self.assertIn("He(2)", opt)
+                sp = orca_input.generate_orca(options, structure, None)
+                self.assertEqual(sp.splitlines()[0], "! Native-XTB2 SP")
+                self.assertNotIn("RigidFrags", sp)
+                self.assertNotIn("He(1)", sp)
+
+    def test_saved_xtb_input_preserves_method_for_interaction_pipeline(self):
+        app = object.__new__(orca_input.App)
+        app.collect = lambda: {
+            "functional": "stale UI value",
+            "basis": "stale UI value",
+            "solvent_text": "",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            inp_path = Path(tmpdir) / "dimer.inp"
+            inp_path.write_text("! Native-XTB2 Opt\n\n* xyz 0 1\nH 0 0 0\nH 0 0 1\n*\n", encoding="utf-8")
+            parsed = app._data_from_orca_input_file(str(inp_path))
+
+        self.assertEqual(parsed["functional"], "Native-XTB2")
+        self.assertEqual(parsed["basis"], "")
+        self.assertTrue(parsed["job_opt"])
+        errors, _warnings, _solvent = orca_input.validate_engine_choices(
+            parsed["program"], parsed["functional"], parsed["basis"], parsed["solvent_text"]
+        )
+        self.assertEqual(errors, [])
+
+    def test_automatic_wfn_export_requires_explicit_request(self):
+        self.assertFalse(orca_input.automatic_wfn_wfx_requested({}))
+        self.assertFalse(orca_input.automatic_wfn_wfx_requested({"job_interaction": True}))
+        self.assertTrue(orca_input.automatic_wfn_wfx_requested({"job_wfn_wfx": True}))
+        self.assertTrue(orca_input.automatic_wfn_wfx_requested({"job_esp_mep": True}))
+
+    def test_rigid_fragment_controls_require_orca_opt_and_respect_sp(self):
+        app = object.__new__(orca_input.App)
+        app.program_var = self._Var("ORCA")
+        app.job_interaction_var = self._Var(True)
+        app.job_opt_var = self._Var(True)
+        app.job_sp_var = self._Var(False)
+        self.assertTrue(app._rigid_fragment_optimization_enabled())
+        app.job_sp_var = self._Var(True)
+        self.assertFalse(app._rigid_fragment_optimization_enabled())
+        app.job_sp_var = self._Var(False)
+        app.job_opt_var = self._Var(False)
+        self.assertFalse(app._rigid_fragment_optimization_enabled())
+
     def test_orca_cartesian_constraints_use_zero_based_indices_not_element_symbols(self):
         structure = orca_input.Structure([
             ("I", 0.0, 0.0, 0.0),
@@ -1571,6 +1640,14 @@ $$$$
         suggested = PureWindowsPath(app.suggest_input_save_path()).name
 
         self.assertEqual(suggested, "water_B3LYP_def2-SVP_td-dft_absorption.inp")
+        app.job_tddft_var = self._Var(False)
+        pasted = "# Manual input\n! Native-XTB2\n! Opt # optimize"
+        self.assertEqual(PureWindowsPath(app.suggest_input_save_path(pasted)).name,
+                         "water_Native-XTB2_opt.inp")
+        app.collect = lambda: {"functional": "Native-XTB2", "basis": "def2-SVP", "solvent_text": ""}
+        self.assertEqual(PureWindowsPath(app.suggest_input_save_path()).name, "water_Native-XTB2_sp.inp")
+        app.collect = lambda: {"functional": "B3LYP", "basis": "def2-SVP", "solvent_text": ""}
+        app.job_tddft_var = self._Var(True)
 
         app.current_tddft_settings = {"td_method": "TDA", "excited_state_optimization": True}
         app.current_tddft_block = "%tddft\n  TDA true\nend"

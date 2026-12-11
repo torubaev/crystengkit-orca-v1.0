@@ -743,6 +743,8 @@ def _viewer_window_size():
 # ----------------------------
 
 def Run_MWFN(mytext, needout=False, log_path=None):
+    if APP_STATE.get("multiwfn_running"):
+        raise RuntimeError("Multiwfn is already running in this ESP window.")
     inp_path = os.path.join(workdir, "myprog.inp")
     out_path = log_path or os.path.join(workdir, "myprog.out")
 
@@ -753,7 +755,7 @@ def Run_MWFN(mytext, needout=False, log_path=None):
     # launched with pythonw.exe, where inherited console handles do not exist;
     # some Fortran builds become unreliable in that situation.
     with open(inp_path, "r") as fin, open(out_path, "w", newline="\n", encoding="utf-8", errors="replace") as fout:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [mwfn_exe, inputfile],
             stdin=fin,
             stdout=fout,
@@ -763,11 +765,45 @@ def Run_MWFN(mytext, needout=False, log_path=None):
             shell=False
         )
 
-    safe_remove(inp_path)
+    monitor = APP_STATE.get("multiwfn_output")
+    APP_STATE["multiwfn_running"] = True
+    try:
+        if monitor is not None:
+            append_multiwfn_output(monitor, f"\n=== {os.path.basename(out_path)} ===\n")
+            with open(out_path, encoding="utf-8", errors="replace", newline="") as log:
+                while True:
+                    finished = proc.poll() is not None
+                    chunk = log.read(16384)
+                    if not chunk and finished:
+                        break
+                    try:
+                        if not monitor.winfo_exists():
+                            break
+                        if chunk:
+                            append_multiwfn_output(monitor, chunk.replace("\r\n", "\n").replace("\r", "\n"))
+                        monitor.update()
+                    except tk.TclError:
+                        break
+                    if not chunk:
+                        time.sleep(0.15)
+        proc.wait()
+    except tk.TclError:
+        proc.wait()
+    finally:
+        APP_STATE["multiwfn_running"] = False
+        safe_remove(inp_path)
 
     # Multiwfn may exit non-zero after finishing useful work if scripted input ended.
     # We do not hard-fail here; downstream file existence is the real criterion.
     return proc.returncode
+
+
+def append_multiwfn_output(widget, text):
+    widget.configure(state="normal")
+    widget.insert(tk.END, text)
+    widget.configure(state="disabled")
+    widget.see(tk.END)
+    widget.update_idletasks()
 
 
 def ReadCUB(inputcube):
@@ -929,10 +965,10 @@ def BuildPyVistaGrid(CUBdat, CUBdatESP, xx, yy, zz):
 def update_status(message, color="blue"):
     label = APP_STATE.get("status_label")
     if label is not None:
-        label.config(text=message, fg=color)
         try:
+            label.config(text=message, fg=color)
             label.update_idletasks()
-        except Exception:
+        except tk.TclError:
             pass
 
 
@@ -946,16 +982,14 @@ def update_progress(percent, message=None, color="blue"):
         if progress_var is not None:
             progress_var.set(percent)
         if progress_label is not None:
-            text = f"{percent}%"
-            if message:
-                text += f" - {message}"
+            text = message or "Working"
             progress_label.config(text=text, fg=color)
         if message:
             update_status(message, color)
         if root is not None and root.winfo_exists():
             root.update_idletasks()
     except Exception:
-        print(f"{percent}% - {message or ''}")
+        print(message or "Working")
 
 
 def set_viewer_controls_state(enabled):
@@ -1007,9 +1041,9 @@ def close_viewer():
     _cleanup_viewer_state()
 
 
-def pump_viewer():
-    root = APP_STATE.get("root")
-    if root is None:
+def pump_viewer(root):
+    root.esp_pump_id = None
+    if APP_STATE.get("root") is not root:
         return
     try:
         if not root.winfo_exists() or not bool(getattr(root, "workspace_active", True)):
@@ -1028,7 +1062,7 @@ def pump_viewer():
         except Exception:
             _cleanup_viewer_state()
     try:
-        root.after(ESP_VIEWER_PUMP_MS, pump_viewer)
+        root.esp_pump_id = root.after(ESP_VIEWER_PUMP_MS, pump_viewer, root)
     except tk.TclError:
         return
 
@@ -1928,6 +1962,12 @@ def VisualizeData(CENTERS, CUBdat, CUBdatESP, xx, yy, zz):
 # Main processing
 # ----------------------------
 
+def existing_esp_cubes(source):
+    base = base_name_no_ext(source)
+    return tuple(os.path.isfile(base + suffix) and os.path.getsize(base + suffix) > 0
+                 for suffix in ("_Dens.cub", "_ESP.cub"))
+
+
 def process_selected_file(selected_inputfile, selected_nproc="4", selected_mode="old", selected_vis="y",
                           selected_pregen=False, selected_cpisov=None, selected_multiwfn=None):
     global inputfile, fname, nproc, mode, vis, PreGenCP, CPisov, workdir, mwfn_exe
@@ -1943,7 +1983,9 @@ def process_selected_file(selected_inputfile, selected_nproc="4", selected_mode=
     if not os.path.exists(inputfile):
         raise FileNotFoundError(f"Input file not found:\n{inputfile}")
 
-    if not mwfn_exe or (not os.path.exists(mwfn_exe) and shutil.which(mwfn_exe) is None):
+    if (selected_pregen or selected_mode == "new" or not all(existing_esp_cubes(inputfile))) and (
+        not mwfn_exe or (not os.path.exists(mwfn_exe) and shutil.which(mwfn_exe) is None)
+    ):
         raise FileNotFoundError(
             "Multiwfn was not found.\n\n"
             "Select the Multiwfn executable when prompted, or install Multiwfn and make it available in PATH."
@@ -1972,7 +2014,7 @@ def process_selected_file(selected_inputfile, selected_nproc="4", selected_mode=
     if mode == "old":
         IsCalced = [True, True]
         for i, x in enumerate([fname + "_Dens.cub", fname + "_ESP.cub"]):
-            if os.path.exists(x):
+            if os.path.isfile(x) and os.path.getsize(x) > 0:
                 print("Located", x)
             else:
                 IsCalced[i] = False
@@ -1980,7 +2022,14 @@ def process_selected_file(selected_inputfile, selected_nproc="4", selected_mode=
     else:
         IsCalced = [False, False]
 
+    monitor = APP_STATE.get("multiwfn_output")
     CalcCub(IsCalced, fname)
+    if monitor is not None:
+        try:
+            if not monitor.winfo_exists():
+                return
+        except tk.TclError:
+            return
 
     if PreGenCP:
         update_progress(78, "Generating extrema points...")
@@ -2487,20 +2536,31 @@ def launch_gui(initial_inputfile=None, initial_nproc="8", initial_mode="old", in
         variable=progress_var,
         style="Blue.Horizontal.TProgressbar",
     )
-    progress_bar.grid(row=0, column=0, sticky="we")
-    progress_label = tk.Label(progress_frame, text="0%", anchor="w", justify="left", fg="blue", bg=app_bg, font=base_font)
+    progress_label = tk.Label(progress_frame, text="Idle", anchor="w", justify="left", fg="blue", bg=app_bg, font=base_font)
     progress_label.grid(row=1, column=0, sticky="we", pady=(2, 0))
     APP_STATE["progress_var"] = progress_var
     APP_STATE["progress_label"] = progress_label
+
+    tk.Label(progress_frame, text="Live Multiwfn output", font=subsection_font).grid(
+        row=2, column=0, sticky="w", pady=(8, 0)
+    )
+    multiwfn_output = tk.Text(progress_frame, height=6, wrap="word", state="disabled")
+    multiwfn_output.grid(row=3, column=0, sticky="nsew")
+    multiwfn_scroll = tk.Scrollbar(progress_frame, orient="vertical", command=multiwfn_output.yview)
+    multiwfn_scroll.grid(row=3, column=1, sticky="ns")
+    multiwfn_output.configure(yscrollcommand=multiwfn_scroll.set)
+    APP_STATE["multiwfn_output"] = multiwfn_output
 
     button_bar = tk.Frame(root, padx=12, pady=10, background=app_bg)
     button_bar.pack(side="bottom", fill="x")
     tk.Label(button_bar, text=COPYRIGHT_NOTE, anchor="w", fg=muted_fg, bg=app_bg, font=base_font).pack(side="left")
 
-    def run_clicked():
+    def run_clicked(prompt_for_reuse=True):
+        if APP_STATE.get("multiwfn_running"):
+            return
         selected_file = input_file_var.get().strip()
         selected_nproc = str(default_nproc).strip() or "4"
-        selected_mode = str(default_mode).strip()
+        selected_mode = "old" if prompt_for_reuse else str(default_mode).strip()
         selected_vis = str(default_vis).strip()
         selected_pregen = bool(default_pregen)
         selected_cp = str(default_cp).strip()
@@ -2508,13 +2568,27 @@ def launch_gui(initial_inputfile=None, initial_nproc="8", initial_mode="old", in
         if not selected_file:
             messagebox.showerror("Error", "Please select an input .wfn/.wfx/.fchk file.")
             return
+        if prompt_for_reuse and any(existing_esp_cubes(selected_file)):
+            reuse = messagebox.askyesnocancel(
+                "Existing ESP cubes",
+                "Reuse existing cubes?\n\n"
+                "Yes: reuse existing cubes and generate any missing cube.\n"
+                "No: regenerate both cubes.\n"
+                "Cancel: stop.",
+                default="yes",
+                parent=root,
+            )
+            if reuse is None:
+                return
+            selected_mode = "old" if reuse else "new"
         remember_current_input(selected_file)
 
         update_status("Running...", "blue")
         root.update_idletasks()
 
         try:
-            selected_mwfn = ensure_multiwfn_available()
+            needs_multiwfn = selected_pregen or selected_mode == "new" or not all(existing_esp_cubes(selected_file))
+            selected_mwfn = ensure_multiwfn_available() if needs_multiwfn else None
             process_selected_file(
                 selected_inputfile=selected_file,
                 selected_nproc=selected_nproc,
@@ -2524,11 +2598,16 @@ def launch_gui(initial_inputfile=None, initial_nproc="8", initial_mode="old", in
                 selected_cpisov=selected_cp,
                 selected_multiwfn=selected_mwfn,
             )
-            if selected_vis != "y":
+            if root.winfo_exists() and selected_vis != "y":
                 update_status("Done.", "darkgreen")
                 update_progress(100, "Done.", "darkgreen")
                 messagebox.showinfo("Finished", "Processing completed successfully.")
         except Exception as e:
+            try:
+                if not root.winfo_exists():
+                    return
+            except tk.TclError:
+                return
             update_status("Failed.", "red")
             update_progress(0, "Failed.", "red")
             messagebox.showerror("Execution error", str(e))
@@ -2605,29 +2684,37 @@ def launch_gui(initial_inputfile=None, initial_nproc="8", initial_mode="old", in
     if not embedded:
         install_dev_reload_shortcut(root, Path(__file__))
     root.workspace_active = True
+    root.esp_pump_id = None
 
     def on_hide():
         root.workspace_active = False
+        if root.esp_pump_id is not None:
+            try:
+                root.after_cancel(root.esp_pump_id)
+            except tk.TclError:
+                pass
+            root.esp_pump_id = None
 
     def on_show():
         if bool(getattr(root, "workspace_active", False)):
             return
         root.workspace_active = True
         try:
-            root.after(0, pump_viewer)
+            root.esp_pump_id = root.after(0, pump_viewer, root)
         except tk.TclError:
             pass
 
     root.on_hide = on_hide
     root.on_show = on_show
+    root.bind("<Destroy>", lambda event: on_hide() if event.widget is root else None, add="+")
     root.show_viewer_controls = show_viewer_controls
     root.viewer_controls_window = viewer_controls_window
     try:
-        root.after(ESP_VIEWER_PUMP_MS, pump_viewer)
+        root.esp_pump_id = root.after(ESP_VIEWER_PUMP_MS, pump_viewer, root)
     except tk.TclError:
         pass
     if autorun and initial_inputfile:
-        root.after(250, run_clicked)
+        root.after(250, lambda: run_clicked(prompt_for_reuse=False))
     refresh_extrema_panel([])
     session_variables = {
         "input_file": input_file_var,

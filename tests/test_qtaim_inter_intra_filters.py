@@ -1,6 +1,7 @@
 from pathlib import Path
 import importlib.util
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,15 @@ def test_both_scope_checkboxes_default_to_enabled():
     assert "self.show_intramolecular_bcp_paths = tk.BooleanVar(value=True)" in source
 
 
+def test_cp_type_checkboxes_explicitly_refresh_and_controls_scroll():
+    source = MODULE_PATH.read_text(encoding="utf-8")
+    assert "command=self.on_cp_type_filter_changed" in source
+    assert 'visible_types.add(normalize_cp_type("(3,+1)"))' in source
+    assert 'visible_types.add(normalize_cp_type("(3,+3)"))' in source
+    assert 'control_canvas.bind_all("<MouseWheel>", _scroll_controls, add="+")' in source
+    assert 'win.after(350' in source
+
+
 def test_manual_bcp_table_parses_edits_and_preserves_other_properties():
     original = qtaim.CriticalPoint(
         7, "(3,-1)", 1.0, 2.0, 3.0,
@@ -60,7 +70,7 @@ def test_manual_bcp_table_parses_edits_and_preserves_other_properties():
 
     class FakeText:
         def get(self, *_args):
-            return "7\t(3,-1)\tintermolecular\t1.5\t2.5\t3.5\t0.025\t0.045\n"
+            return "7\tintermolecular\t-39.382\t0.025\t0.045\t1.5\t2.5\t3.5\n"
 
     app = object.__new__(qtaim.QTAIMGui)
     app.bcp_manager_text = FakeText()
@@ -85,3 +95,98 @@ def test_manual_bcp_manager_button_and_range_actions_are_wired():
         "Remove range",
     ):
         assert expected in source
+    assert "place_visualization_windows(win, self.plotter, layout)" in source
+    assert source.count("self.apply_edited_bcp_table()") >= 2
+    assert 'win.transient(self.winfo_toplevel())' not in source
+    assert 'win.attributes("-topmost", True)' in source
+
+
+def test_manual_bcp_table_shows_same_interaction_energy_unit_as_viewer():
+    class Var:
+        def __init__(self, value): self.value = value
+        def get(self): return self.value
+
+    app = object.__new__(qtaim.QTAIMGui)
+    app.atoms = _two_fragments()
+    app.cps = [
+        qtaim.CriticalPoint(
+            2, "(3,-1)", 2.87, 0.0, 0.0,
+            rho=0.01, laplacian=0.02, potential_energy_density=-0.03,
+        ),
+    ]
+    app.show_covalent_bcp = Var(False)
+    app.show_non_covalent_bcp = Var(True)
+    app.show_intermolecular_bcp_paths = Var(True)
+    app.show_intramolecular_bcp_paths = Var(True)
+    app.cp_energy_unit = Var("kJ/mol")
+
+    lines = app._bcp_manager_lines()
+
+    assert "Interaction energy (kJ/mol, E≈0.5V)" in lines[0]
+    assert "-39.382" in lines[1]
+    assert lines[1].split("\t")[:3] == ["2", "intermolecular", "-39.382"]
+
+
+def test_manager_lists_only_bcps_visible_under_current_filters():
+    class Var:
+        def __init__(self, value): self.value = value
+        def get(self): return self.value
+
+    app = object.__new__(qtaim.QTAIMGui)
+    app.atoms = _two_fragments()
+    app.cps = [
+        qtaim.CriticalPoint(1, "(3,-1)", 0.37, 0.0, 0.0, rho=0.20),
+        qtaim.CriticalPoint(2, "(3,-1)", 2.87, 0.0, 0.0, rho=0.01),
+    ]
+    app.show_covalent_bcp = Var(False)
+    app.show_non_covalent_bcp = Var(True)
+    app.show_intermolecular_bcp_paths = Var(True)
+    app.show_intramolecular_bcp_paths = Var(True)
+
+    assert [cp.index for cp in app._visible_bcps_for_management()] == [2]
+
+    app.show_intermolecular_bcp_paths = Var(False)
+    assert app._visible_bcps_for_management() == []
+
+
+def test_overlay_snapshot_uses_only_currently_visible_bcps_and_paths():
+    class Var:
+        def __init__(self, value): self.value = value
+        def get(self): return self.value
+
+    app = object.__new__(qtaim.QTAIMGui)
+    app.atoms = _two_fragments()
+    app.cps = [
+        qtaim.CriticalPoint(1, "(3,-1)", 0.37, 0.0, 0.0, rho=0.20),
+        qtaim.CriticalPoint(2, "(3,-1)", 2.87, 0.0, 0.0, rho=0.01),
+    ]
+    app.bond_paths = [
+        qtaim.BondPath(1, [(0.0, 0.0, 0.0), (0.37, 0.0, 0.0), (0.74, 0.0, 0.0)]),
+        qtaim.BondPath(2, [(0.74, 0.0, 0.0), (2.87, 0.0, 0.0), (5.0, 0.0, 0.0)]),
+    ]
+    app.show_covalent_bcp = Var(False)
+    app.show_non_covalent_bcp = Var(True)
+    app.show_intermolecular_bcp_paths = Var(True)
+    app.show_intramolecular_bcp_paths = Var(True)
+    app.show_ncp = Var(False)
+    app.show_rcp = Var(False)
+    app.show_ccp = Var(False)
+    app.show_unknown = Var(False)
+    app.show_bond_paths = Var(True)
+    app.path_display_range = Var("")
+
+    visible_cps = app._visible_cps_for_overlay()
+    visible_paths = app._visible_paths_for_overlay(visible_cps)
+
+    assert [cp.index for cp in visible_cps] == [2]
+    assert [path.index for path in visible_paths] == [2]
+
+
+def test_selected_bond_path_pdb_round_trip():
+    paths = [qtaim.BondPath(3, [(0.0, 0.0, 0.0), (1.0, 2.0, 3.0)])]
+    with tempfile.TemporaryDirectory() as folder:
+        target = Path(folder) / "selected_paths.pdb"
+        qtaim.save_bond_paths_pdb(paths, target)
+        parsed = qtaim.parse_bond_paths_file(target)
+    assert len(parsed) == 1
+    assert len(parsed[0].points) == 2

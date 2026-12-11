@@ -1,5 +1,7 @@
 # Repository working rules
 
+- When creating a new CrystEngKit tool, follow `tools/NEW_TOOL_TEMPLATE.md`.
+
 - Treat all pre-existing files and directories under `tmp/` as user-owned.
 - Put all Codex-generated temporary files, disposable probes, test outputs,
   and build artifacts under `C:\UT\CodexScratch`. Keep scratch files out of

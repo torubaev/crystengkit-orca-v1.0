@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from difflib import get_close_matches
 import hashlib
 import html
 import json
@@ -16,11 +17,49 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
 APP_TITLE = "Crystal Habit Builder"
 APP_DIR = Path(__file__).resolve().parent
+
+
+def crystalclear_occ_executable(script: Path) -> Path:
+    return script.parent / "occ-0.9.7-windows-x86_64" / "bin" / "occ.exe"
+
+
+def validate_smd_solvents(occ_exe: Path, solvents: list[str], prompt=None) -> list[str]:
+    database = occ_exe.parent.parent / "share" / "occ" / "solvent" / "smd.json"
+    try:
+        data = json.loads(database.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not data:
+            raise ValueError("Expected a nonempty solvent database.")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot verify SMD solvent names in {database}: {exc}") from exc
+    names = {name.casefold(): name for name in data}
+    if prompt is not None:
+        corrected = []
+        for solvent in solvents:
+            while solvent.casefold() not in names:
+                matches = get_close_matches(solvent.casefold(), names, n=3)
+                replacement = prompt(solvent, [names[key] for key in matches])
+                if replacement is None:
+                    raise InterruptedError("SMD solvent correction cancelled.")
+                solvent = replacement.strip()
+            corrected.append(names[solvent.casefold()])
+        return list(dict.fromkeys(corrected))
+    invalid = []
+    for solvent in solvents:
+        if solvent.casefold() not in names:
+            matches = get_close_matches(solvent.casefold(), names, n=3)
+            hint = f" Try {', '.join(names[key] for key in matches)}." if matches else ""
+            invalid.append(f"• {solvent!r}.{hint}")
+    if invalid:
+        raise ValueError(
+            "OCC does not recognize these SMD solvent names:\n" + "\n".join(invalid)
+            + "\n\nEnter the database name, such as toluene, iodobenzene, or perfluorobenzene."
+        )
+    return list(dict.fromkeys(names[solvent.casefold()] for solvent in solvents))
 TOOLS_ROOT = APP_DIR.parent
 if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
@@ -58,6 +97,8 @@ DEFAULT_CGASPECTS = Path(r"C:\Program Files\CrystoGen\CGAspects\CGAspects.exe")
 ORCA_TOOLS = TOOLS_ROOT
 
 SOLVENTS = (
+    ("Iodobenzene (C6H5I)", "iodobenzene"),
+    ("Perfluorobenzene (C6F6)", "perfluorobenzene"),
     ("Water", "water"),
     ("Methanol (MeOH)", "methanol"),
     ("Ethanol (EtOH)", "ethanol"),
@@ -743,9 +784,33 @@ class CrystalHabitApp(ttk.Frame):
         pending = self.solvent_entry_var.get().strip()
         if pending and pending not in values:
             values.append(pending)
+        if self.solvation_var.get() == "smd":
+            aliases = {
+                "c6h5i": "iodobenzene",
+                "iodobenzene": "iodobenzene",
+                "c6f6": "perfluorobenzene",
+                "hexafluorobenzene": "perfluorobenzene",
+                "perfluorobenzene": "perfluorobenzene",
+            }
+            values = list(dict.fromkeys(
+                aliases.get(value.casefold(), value)
+                for value in values
+            ))
         return values
 
-    def validate(self) -> dict[str, object]:
+    def _prompt_smd_solvent(self, solvent: str, matches: list[str]) -> str | None:
+        suggestions = ", ".join(matches) if matches else "no close matches"
+        self.log.insert("end", f"SMD solvent {solvent!r} is unknown. Suggested names: {suggestions}.\n", "error")
+        self.log.see("end")
+        return simpledialog.askstring(
+            "Correct SMD solvent",
+            f"OCC does not recognize {solvent!r}.\nClosest library matches: {suggestions}.\n\n"
+            "Confirm or enter an OCC solvent name. Cancel to stop before launch.",
+            initialvalue=matches[0] if matches else solvent,
+            parent=self,
+        )
+
+    def validate(self, *, prompt_smd: bool = False) -> dict[str, object]:
         cif = Path(self.cif_var.get().strip())
         if not cif.is_file() or cif.suffix.lower() != ".cif":
             raise ValueError("Select a valid CIF file.")
@@ -760,6 +825,14 @@ class CrystalHabitApp(ttk.Frame):
         for name in ("crystalclear", "crystogen"):
             if not paths[name].is_file():
                 raise ValueError(f"Program not found: {paths[name]}")
+        occ_exe = crystalclear_occ_executable(paths["crystalclear"])
+        if not occ_exe.is_file():
+            raise ValueError(f"OCC executable was not found: {occ_exe}")
+        solvation = self.solvation_var.get()
+        if solvation == "smd":
+            solvents = validate_smd_solvents(
+                occ_exe, solvents, prompt=self._prompt_smd_solvent if prompt_smd else None,
+            )
         radius = float(self.radius_var.get())
         dmin = float(self.dmin_var.get())
         threads = int(self.threads_var.get())
@@ -771,7 +844,7 @@ class CrystalHabitApp(ttk.Frame):
         return {
             "cif": cif, "solvents": solvents, "paths": paths,
             "output": validate_results_folder(self.output_var.get()), "model": self.model_var.get(),
-            "solvation": self.solvation_var.get(), "radius": radius, "dmin": dmin,
+            "solvation": solvation, "radius": radius, "dmin": dmin,
             "threads": threads, "temperature": temperature, "iterations": iterations,
             "memory": memory,
         }
@@ -890,10 +963,17 @@ class CrystalHabitApp(ttk.Frame):
         if self.worker and self.worker.is_alive():
             return
         try:
-            config = self.validate()
+            config = self.validate(prompt_smd=True)
+        except InterruptedError:
+            return
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
+        if config["solvation"] == "smd":
+            self.solvent_list.delete(0, "end")
+            for solvent in config["solvents"]:
+                self.solvent_list.insert("end", solvent)
+            self.solvent_entry_var.set("")
         completed = {}
         try:
             match = None if force_new else self._matching_project(config)
@@ -962,6 +1042,8 @@ class CrystalHabitApp(ttk.Frame):
         self.progress_var.set(0)
         self.progress_text_var.set("0%")
         self.log.delete("1.0", "end")
+        if config["solvation"] == "smd":
+            self.log.insert("end", "Verified OCC SMD solvents: " + ", ".join(config["solvents"]) + "\n")
         self.run_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.aspects_button.configure(state="disabled")
@@ -1011,7 +1093,7 @@ class CrystalHabitApp(ttk.Frame):
     def _run_crystalclear(self, config, run_root: Path, solvent: str, index: int, total: int) -> Path:
         output = run_root / "CrystalClear" / safe_name(solvent)
         output.mkdir(parents=True, exist_ok=True)
-        occ_exe = config["paths"]["crystalclear"].parent / "occ-0.9.7-windows-x86_64" / "bin" / "occ.exe"
+        occ_exe = crystalclear_occ_executable(config["paths"]["crystalclear"])
         if not occ_exe.is_file():
             raise RuntimeError(f"OCC executable was not found: {occ_exe}")
         command = [
@@ -1229,7 +1311,7 @@ th {{ width: 30%; background: #f4f6f9; }} code {{ color: #263348; }} .small {{ c
 <div class="status">{esc(status)}</div>
 <p class="small">Generated {esc(time.strftime('%Y-%m-%d %H:%M:%S'))}</p>
 {note_html}
-<h2>Scientific procedure</h2>
+<h2>Methods</h2>
 <p>CrystalClear, executed through OCC 0.9.7, was used to calculate solvent-dependent crystal interaction and facet energetics. The resulting molecular structure and interaction net were supplied to CrystoGen/CrystalGrower for a kinetic Monte Carlo simulation of crystal growth and habit.</p>
 <h2>Calculation</h2>
 <table>

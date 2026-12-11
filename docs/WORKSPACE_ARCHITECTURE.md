@@ -31,3 +31,5 @@ Class-based tools expose reusable page components. Compatibility wrappers may
 still be used by development or direct-launch entry points, but normal user
 navigation is provided by the persistent Builder workspace and one Tk event
 loop.
+
+For a starter panel and integration checklist, see the [new-tool template](../tools/NEW_TOOL_TEMPLATE.md).

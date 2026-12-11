@@ -681,7 +681,7 @@ class TDDFTPanel(ttk.Frame):
         context_multiwfn = str((builder_context or {}).get("multiwfn_path", "")).strip()
         self.multiwfn_var = tk.StringVar(value=find_multiwfn(context_multiwfn) or load_saved_multiwfn_path())
         self.progress_var = tk.IntVar(value=0)
-        self.progress_text = tk.StringVar(value="0%")
+        self.progress_text = tk.StringVar(value="Idle")
         self.associated_summary_var = tk.StringVar(value="Load an ORCA .out file to detect associated files.")
         self.workdir_var = tk.StringVar(value="")
         self.mode_var = tk.StringVar(value="UV-Vis spectrum")
@@ -867,7 +867,6 @@ class TDDFTPanel(ttk.Frame):
         progress_frame.grid(row=3, column=0, sticky="ew", pady=(0, 8))
         progress_frame.columnconfigure(0, weight=1)
         self.progress_bar = ttk.Progressbar(progress_frame, orient="horizontal", mode="determinate", maximum=100, variable=self.progress_var, style="Blue.Horizontal.TProgressbar")
-        self.progress_bar.grid(row=0, column=0, sticky="ew")
         ttk.Label(progress_frame, textvariable=self.progress_text, style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(2, 0))
         tablebox = ttk.LabelFrame(root, text="ORCA TD-DFT states", padding=8); tablebox.grid(row=4, column=0, sticky="nsew"); tablebox.columnconfigure(0, weight=1); tablebox.rowconfigure(1, weight=1)
         actions = ttk.Frame(tablebox); actions.grid(row=0, column=0, sticky="ew", pady=(0, 6))
@@ -1318,7 +1317,7 @@ class TDDFTPanel(ttk.Frame):
 
         def apply() -> None:
             self.progress_var.set(percent)
-            self.progress_text.set(f"{percent}%" + (f" - {message}" if message else ""))
+            self.progress_text.set(message or "Working")
             try:
                 self.progress_bar.configure(style="Blue.Horizontal.TProgressbar")
             except Exception:

@@ -25,3 +25,7 @@ def test_qtaim_launcher_forwards_energy_visibility_and_unit():
         and node.func.id == "save_cp_table"
     ]
     assert len(calls) == 1
+    method_source = ast.unparse(method)
+    assert "self._visible_cps_for_overlay()" in method_source
+    assert "self._visible_paths_for_overlay(visible_cps)" in method_source
+    assert "save_bond_paths_pdb(visible_paths, overlay_path_file)" in method_source

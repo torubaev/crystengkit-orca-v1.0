@@ -1625,8 +1625,8 @@ If Windows warns about running a downloaded app, check that the file came from t
 
 CrystEngKit uses external chemistry programs that must be installed separately:
 
-- **[ORCA](https://www.faccts.de/orca/)**, for quantum-chemical calculations
-- **[orca_2aim](https://www.faccts.de/orca/)**, from the ORCA package, for creating wavefunction files
+- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, for quantum-chemical calculations
+- **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, from the ORCA package, for creating wavefunction files
 - **[Multiwfn](http://sobereva.com/multiwfn/)**, for ESP, NCI, and QTAIM analysis
 
 The installer does not install ORCA or Multiwfn, because they have their own official download pages and license terms. If the installer reports that one of them is missing, install it from the official source and run the installer again. On Windows, setup offers Open Babel 3.1.1 as a checked optional component for additional molecular formats and Microsoft MPI Runtime as a checked optional component for parallel ORCA calculations; either checkbox can be cleared. If MPI is skipped or cannot be installed, CrystEngKit automatically defaults generated ORCA inputs to one process.
@@ -1640,7 +1640,7 @@ You need:
 - **Python 3.9 or newer**
 - the Python packages listed in `requirements.txt`
 - **[Open Babel](https://openbabel.org/)** for binary CDX and additional molecular formats
-- **[ORCA](https://www.faccts.de/orca/)**, **[orca_2aim](https://www.faccts.de/orca/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, and QTAIM workflow
+- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, and QTAIM workflow
 
 After downloading or cloning the repository, run the checker.
 
@@ -2581,7 +2581,7 @@ tools/
 
 [^orca]: Neese, F.; Wennmohs, F.; Becker, U.; Riplinger, C. The ORCA quantum chemistry program package. *J. Chem. Phys.* **2020**, *152*, 224108. https://doi.org/10.1063/5.0004608; Neese, F. Software Update: The ORCA Program System—Version 6.0. *WIREs Comput. Mol. Sci.* **2025**, *15*, e70019. https://doi.org/10.1002/wcms.70019
 
-[^orca-site]: Official ORCA / FACCTs site: https://www.faccts.de/orca/ ; ORCA forum and downloads: https://orcaforum.kofo.mpg.de/
+[^orca-site]: Official ORCA downloads: https://orcaforum.kofo.mpg.de/filebase/
 
 [^gaussian]: Frisch, M. J.; Trucks, G. W.; Schlegel, H. B.; Scuseria, G. E.; Robb, M. A.; Cheeseman, J. R.; Scalmani, G.; Barone, V.; Petersson, G. A.; Nakatsuji, H.; et al. *Gaussian 16*, Revision C.01; Gaussian, Inc.: Wallingford, CT, 2016. https://gaussian.com/citation/
 

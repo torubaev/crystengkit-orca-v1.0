@@ -1889,6 +1889,14 @@ class App(ttk.Frame):
         try:
             self._close_active_mo_plotter()
             out_path, paths, orbitals, _isovalue, _opacity = self._prepare_mo_orbitals()
+            existing = [Path(orbital["cube_path"]) for orbital in orbitals]
+            regenerate = any(path.is_file() for path in existing) and messagebox.askyesno(
+                "Existing MO cubes", "Regenerate existing MO cubes? Choose No to reuse them."
+            )
+            if not regenerate and all(path.is_file() and path.stat().st_size for path in existing):
+                self.mo_status_var.set(f"Reusing MO cubes in {paths['cubes']}")
+                self.open_mo_contact_sheet()
+                return
             gbw_path = out_path.with_suffix(".gbw")
             if not gbw_path.is_file():
                 raise FileNotFoundError("Cannot generate MO cubes: matching .gbw file was not found.")
@@ -1898,10 +1906,9 @@ class App(ttk.Frame):
                 raise FileNotFoundError("orca_plot was not found. Searched paths:\n" + searched_text)
 
             report = []
-            regenerate = True
             for orbital in orbitals:
                 cube_path = Path(orbital["cube_path"])
-                if cube_path.is_file() and not regenerate:
+                if cube_path.is_file() and cube_path.stat().st_size and not regenerate:
                     report.append(f"Reused {cube_path.name}")
                     continue
                 log_path = paths["metadata"] / f"{out_path.stem}_{orbital['safe_label']}_orca_plot.log"
