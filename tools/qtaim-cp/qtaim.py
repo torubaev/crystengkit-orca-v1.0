@@ -330,6 +330,29 @@ def format_cp_energy_label(cp: CriticalPoint, unit: str) -> str:
     return f"{convert_cp_energy(value_hartree, unit):.1f} {unit_label}"
 
 
+def force_place_all_point_labels(actor) -> bool:
+    """Disable VTK's overlap culling so every requested CP label is drawn."""
+    if actor is None:
+        return False
+    mapper = getattr(actor, "mapper", None)
+    if mapper is None:
+        try:
+            mapper = actor.GetMapper()
+        except Exception:
+            mapper = None
+    if mapper is None:
+        return False
+    try:
+        mapper.PlaceAllLabelsOn()
+        return True
+    except Exception:
+        try:
+            mapper.SetPlaceAllLabels(True)
+            return True
+        except Exception:
+            return False
+
+
 def read_atoms_from_wfn(path: Path) -> List[Atom]:
     """
     Basic WFN atom parser.
@@ -2328,7 +2351,7 @@ def draw_qtaim_scene(
     if (show_labels or show_cp_energy) and label_points:
         label_color = contrast_text_color(background)
         label_shape_color = "black" if label_color == "white" else "white"
-        plotter.add_point_labels(
+        label_actor = plotter.add_point_labels(
             label_points,
             label_text,
             font_size=16,
@@ -2337,6 +2360,7 @@ def draw_qtaim_scene(
             shape_opacity=0.45,
             always_visible=True,
         )
+        force_place_all_point_labels(label_actor)
         if energy_labels_visible:
             plotter.add_text(
                 BCP_ENERGY_HEADER,

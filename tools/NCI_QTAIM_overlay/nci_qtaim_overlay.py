@@ -853,6 +853,9 @@ def add_qtaim_bcps(
             always_visible=True,
             name="qtaim_cp_labels",
         )
+        force_all_labels = getattr(qtaim_module, "force_place_all_point_labels", None)
+        if callable(force_all_labels):
+            force_all_labels(cp_label_actor)
     energy_actor = None
     energy_header_actor = None
     unavailable_actor = None
@@ -867,6 +870,9 @@ def add_qtaim_bcps(
             always_visible=True,
             name="bcp_energy_labels",
         )
+        force_all_labels = getattr(qtaim_module, "force_place_all_point_labels", None)
+        if callable(force_all_labels):
+            force_all_labels(energy_actor)
         energy_header_actor = plotter.add_text(
                 qtaim_module.BCP_ENERGY_HEADER,
                 position="upper_left",

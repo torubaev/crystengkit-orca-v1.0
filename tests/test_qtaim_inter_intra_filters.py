@@ -52,6 +52,24 @@ def test_both_scope_checkboxes_default_to_enabled():
     assert "self.show_intramolecular_bcp_paths = tk.BooleanVar(value=True)" in source
 
 
+def test_energy_label_mapper_is_forced_to_place_overlapping_labels():
+    class Mapper:
+        def __init__(self):
+            self.place_all = False
+
+        def PlaceAllLabelsOn(self):
+            self.place_all = True
+
+    class Actor:
+        def __init__(self):
+            self.mapper = Mapper()
+
+    actor = Actor()
+
+    assert qtaim.force_place_all_point_labels(actor) is True
+    assert actor.mapper.place_all is True
+
+
 def test_cp_type_checkboxes_explicitly_refresh_and_controls_scroll():
     source = MODULE_PATH.read_text(encoding="utf-8")
     assert "command=self.on_cp_type_filter_changed" in source
