@@ -418,6 +418,15 @@ def find_qtaim_cp_file(folder: Path, stem: str) -> Optional[Path]:
     return candidates[0] if candidates else None
 
 
+def find_qtaim_overlay_files(folder: Path, stem: str) -> tuple[Optional[Path], Optional[Path]]:
+    """Prefer the two files exported together from QTAIM's visible selection."""
+    cp = folder / f"{stem}_qtaim_overlay_cps.tsv"
+    paths = folder / f"{stem}_qtaim_overlay_paths.pdb"
+    if cp.is_file() and paths.is_file():
+        return cp, paths
+    return find_qtaim_cp_file(folder, stem), find_qtaim_path_file(folder, stem)
+
+
 def enrich_cps_with_companion_energies(cps, cp_path: Path, qtaim_module):
     """Fill coordinate-only CP records from a property-rich companion file."""
     if any(getattr(cp, "potential_energy_density", None) is not None for cp in cps):
@@ -477,7 +486,7 @@ def find_qtaim_path_file(folder: Path, stem: str) -> Optional[Path]:
     patterns = ["*path*.pdb", "*Path*.pdb", "*path*.txt", "*Path*.txt", "*bondpath*.pdb", "*BondPath*.pdb", "*bondpath*.txt", "*BondPath*.txt"]
     for pattern in patterns:
         for candidate in sorted(iter_output_files(folder, [pattern])):
-            if candidate.is_file():
+            if candidate.is_file() and not candidate.name.lower().endswith("_qtaim_overlay_paths.pdb"):
                 return candidate
     return None
 
@@ -486,8 +495,7 @@ def inspect_wavefunction_folder(wavefunction_file: Path) -> FolderInspection:
     wavefunction_file = wavefunction_file.resolve()
     folder = wavefunction_file.parent
     rdg_cube, signrho_cube = detect_nci_cubes(folder)
-    qtaim_cp_file = find_qtaim_cp_file(folder, wavefunction_file.stem)
-    qtaim_path_file = find_qtaim_path_file(folder, wavefunction_file.stem)
+    qtaim_cp_file, qtaim_path_file = find_qtaim_overlay_files(folder, wavefunction_file.stem)
 
     inputs = OverlayInputs(
         rdg_cube=rdg_cube,
@@ -828,10 +836,7 @@ def add_qtaim_bcps(
             energy_label = qtaim_module.format_cp_energy_label(cp, cp_energy_unit)
             if energy_label:
                 energy_points.append(center)
-                if show_labels:
-                    energy_text.append(f"{CP_LABELS.get(normalized_type, 'CP')}{cp.index}\n{energy_label}")
-                else:
-                    energy_text.append(energy_label)
+                energy_text.append(energy_label)
                 energy_labels_visible = True
 
     label_color = contrast_text_color(background)
@@ -1129,6 +1134,84 @@ def choose_coordinate_set(raw_items, transformed_items, atom_coords, filter_func
     return transformed_near, True
 
 
+QTAIM_SCOPES = ("All", "Intramolecular", "Intermolecular", "Unclassified")
+
+
+def filter_qtaim_scope(qtaim, cps, paths, atom_numbers, atom_coords, scope):
+    atoms = [
+        qtaim.Atom(atom_symbol_from_number(number), *coord)
+        for number, coord in zip(atom_numbers, atom_coords)
+    ]
+    fragment_ids = qtaim.molecular_fragment_ids(atoms)
+    bcps = [cp for cp in cps if normalize_cp_type(qtaim, cp.cp_type) == "(3,-1)"]
+    bcp_coords = np.asarray([(cp.x, cp.y, cp.z) for cp in bcps])
+
+    def ends_at_bcp(path):
+        if not path.points or not bcps or not atoms:
+            return False
+        if path.atom1_index is not None and path.atom2_index is not None:
+            return False
+        for point in (path.points[0], path.points[-1]):
+            bcp_distance = np.linalg.norm(bcp_coords - point, axis=1).min()
+            atom_distance = np.linalg.norm(atom_coords - point, axis=1).min()
+            if bcp_distance <= 0.08 and bcp_distance < atom_distance:
+                return True
+        return False
+
+    complete_paths, branches = [], []
+    for path in paths:
+        (branches if ends_at_bcp(path) else complete_paths).append(path)
+    paths = complete_paths + qtaim.stitch_bond_path_fragments_at_bcps(branches, bcps)
+    wanted = "unknown" if scope == "Unclassified" else scope.lower()
+    cp_scopes = {}
+    selected_paths = []
+    for path in paths:
+        path_scope = "unknown" if ends_at_bcp(path) else qtaim.bond_path_scope(path, atoms, fragment_ids)
+        cp = qtaim._bond_path_associated_cp(path, bcps, tolerance=0.08)
+        if cp is not None and path_scope != "unknown":
+            cp_scopes.setdefault(cp.index, set()).add(path_scope)
+        if path_scope == wanted:
+            selected_paths.append(path)
+
+    selected_cps = []
+    for cp in cps:
+        if normalize_cp_type(qtaim, cp.cp_type) != "(3,-1)":
+            selected_cps.append(cp)
+            continue
+        scopes = cp_scopes.get(cp.index, set())
+        cp_scope = next(iter(scopes)) if len(scopes) == 1 else "unknown"
+        if cp_scope == wanted:
+            selected_cps.append(cp)
+    return selected_cps, selected_paths
+
+
+def choose_qtaim_scope(parent):
+    dialog = tk.Toplevel(parent)
+    dialog.title("NCI + QTAIM display")
+    dialog.resizable(False, False)
+    frame = ttk.Frame(dialog, padding=12)
+    frame.pack()
+    ttk.Label(frame, text="BCPs and paths").pack(anchor="w")
+    value = tk.StringVar(master=dialog, value="All")
+    selector = ttk.Combobox(frame, textvariable=value, values=QTAIM_SCOPES, state="readonly")
+    selector.pack(fill="x", pady=(4, 8))
+    selection = None
+
+    def accept():
+        nonlocal selection
+        selection = value.get()
+        dialog.destroy()
+
+    ttk.Button(frame, text="Open overlay", command=accept).pack(anchor="e")
+    dialog.bind("<Return>", lambda _event: accept())
+    dialog.bind("<Escape>", lambda _event: dialog.destroy())
+    dialog.wait_visibility()
+    dialog.grab_set()
+    selector.focus_set()
+    parent.wait_window(dialog)
+    return selection
+
+
 def build_overlay(
     inputs: OverlayInputs,
     rdg_isovalue: float = 0.50,
@@ -1154,6 +1237,7 @@ def build_overlay(
     bond_radius: float = 0.075,
     show_covalent_bonds: bool = True,
     show_bond_paths: bool = True,
+    qtaim_scope: str = "All",
     cp_colors: Optional[dict[str, str]] = None,
     bond_path_color: str = "yellow",
     bond_path_width: float = 6.0,
@@ -1252,7 +1336,7 @@ def build_overlay(
     if inputs.qtaim_cp_file and Path(inputs.qtaim_cp_file).is_file():
         cp_path = Path(inputs.qtaim_cp_file)
         raw_cps = qtaim_module.parse_critical_points_file(cp_path)
-        if show_bcp_energy:
+        if (show_bcp_energy or (show_window and parent_window is not None)) and not cp_path.name.endswith("_qtaim_overlay_cps.tsv"):
             raw_cps, energy_companion = enrich_cps_with_companion_energies(raw_cps, cp_path, qtaim_module)
             if energy_companion is not None:
                 print(f"Loaded BCP energy properties from companion file: {energy_companion}")
@@ -1266,45 +1350,58 @@ def build_overlay(
             filter_cps_to_molecule,
             "critical-point",
         )
-        if show_cps:
-            cp_count = add_qtaim_bcps(
-                plotter,
-                qtaim_module,
-                cps,
-                cp_radius=cp_scale,
-                show_labels=show_labels,
-                background=background,
-                show_ncp=show_ncp,
-                show_bcp=show_bcp,
-                show_rcp=show_rcp,
-                show_ccp=show_ccp,
-                show_unknown=show_unknown,
-                cp_colors=cp_colors,
-                show_bcp_energy=show_bcp_energy,
-                cp_energy_unit=cp_energy_unit,
-                prepare_bcp_energy_toggle=show_window and parent_window is not None,
-                display_state=qtaim_display_state,
+    paths = []
+    if ((show_paths and show_bond_paths) or qtaim_scope != "All") and inputs.qtaim_path_file and Path(inputs.qtaim_path_file).is_file():
+        path_file = Path(inputs.qtaim_path_file)
+        if path_file.name.lower().endswith("_qtaim_overlay_paths.pdb"):
+            # The selected set was exported in the same coordinates as the CP table.
+            paths = qtaim_module.parse_bond_paths_from_pdb_text(
+                path_file.read_text(encoding="utf-8"), source=str(path_file)
             )
-
-    if show_paths and show_bond_paths and inputs.qtaim_path_file and Path(inputs.qtaim_path_file).is_file():
-        atoms_for_unit = None
-        try:
-            if inputs.wavefunction_file and Path(inputs.wavefunction_file).is_file():
-                atoms_for_unit = qtaim_module.read_atoms(Path(inputs.wavefunction_file))
-        except Exception:
+            if use_qtaim_transform:
+                paths = transform_bond_paths(paths, qtaim_transform)
+            paths = filter_paths_to_molecule(paths, rdg_cube.atom_coords)
+        else:
             atoms_for_unit = None
-        raw_paths = qtaim_module.parse_bond_paths_file(Path(inputs.qtaim_path_file), atoms=atoms_for_unit, cps=cps)
-        transformed_paths = raw_paths
-        if qtaim_transform is not None:
-            transformed_paths = transform_bond_paths(raw_paths, qtaim_transform)
-        paths, _ = choose_coordinate_set(
-            raw_paths,
-            transformed_paths,
-            rdg_cube.atom_coords,
-            filter_paths_to_molecule,
-            "bond-path",
+            try:
+                if inputs.wavefunction_file and Path(inputs.wavefunction_file).is_file():
+                    atoms_for_unit = qtaim_module.read_atoms(Path(inputs.wavefunction_file))
+            except Exception:
+                pass
+            raw_paths = qtaim_module.parse_bond_paths_file(
+                path_file, atoms=atoms_for_unit, cps=cps if qtaim_scope == "All" else None
+            )
+            transformed_paths = raw_paths
+            if qtaim_transform is not None:
+                transformed_paths = transform_bond_paths(raw_paths, qtaim_transform)
+            paths, _ = choose_coordinate_set(
+                raw_paths, transformed_paths, rdg_cube.atom_coords,
+                filter_paths_to_molecule, "bond-path",
+            )
+    if qtaim_scope != "All":
+        cps, paths = filter_qtaim_scope(
+            qtaim_module, cps, paths, rdg_cube.atom_numbers, rdg_cube.atom_coords, qtaim_scope
         )
-        paths = filter_paths_to_molecule(paths, rdg_cube.atom_coords)
+    if show_cps and cps:
+        cp_count = add_qtaim_bcps(
+            plotter,
+            qtaim_module,
+            cps,
+            cp_radius=cp_scale,
+            show_labels=show_labels,
+            background=background,
+            show_ncp=show_ncp,
+            show_bcp=show_bcp,
+            show_rcp=show_rcp,
+            show_ccp=show_ccp,
+            show_unknown=show_unknown,
+            cp_colors=cp_colors,
+            show_bcp_energy=show_bcp_energy,
+            cp_energy_unit=cp_energy_unit,
+            prepare_bcp_energy_toggle=show_window and parent_window is not None,
+            display_state=qtaim_display_state,
+        )
+    if show_paths and show_bond_paths and paths:
         path_count = add_bond_paths(
             plotter,
             paths,
@@ -1315,7 +1412,7 @@ def build_overlay(
 
     plotter.add_text(
         f"Layers: molecule {'on' if show_molecule else 'off'} | NCI {nci_surface_count} | BCPs {cp_count} | paths {path_count}",
-        position="upper_left",
+        position="lower_left",
         font_size=10,
         color=text_color,
     )
@@ -1521,6 +1618,7 @@ class OverlayApp(tk.Tk):
         self.show_nci = tk.BooleanVar(value=True)
         self.show_cps = tk.BooleanVar(value=True)
         self.show_bond_paths = tk.BooleanVar(value=bool_setting(qtaim_graphics, "show_bond_paths", True))
+        self.qtaim_scope = tk.StringVar(value="All")
         self.show_labels = tk.BooleanVar(value=bool_setting(qtaim_graphics, "show_labels", True))
         self.show_bcp_energy = tk.BooleanVar(value=bool_setting(qtaim_graphics, "show_cp_energy", False))
         self.cp_energy_unit = tk.StringVar(value=str_setting(qtaim_graphics, "cp_energy_unit", "kJ/mol"))
@@ -1657,6 +1755,10 @@ class OverlayApp(tk.Tk):
         ttk.Entry(settings, textvariable=self.image_width, width=10).grid(row=5, column=3, sticky="w", pady=(8, 0))
         ttk.Label(settings, text="Height").grid(row=5, column=4, sticky="w", pady=(8, 0))
         ttk.Entry(settings, textvariable=self.image_height, width=10).grid(row=5, column=5, sticky="w", pady=(8, 0))
+        ttk.Label(settings, text="BCPs and paths").grid(row=6, column=0, sticky="w", pady=(8, 0))
+        ttk.Combobox(settings, textvariable=self.qtaim_scope, values=QTAIM_SCOPES, state="readonly").grid(
+            row=6, column=1, columnspan=3, sticky="w", pady=(8, 0)
+        )
 
         row += 1
         buttons = ttk.Frame(root)
@@ -1739,6 +1841,7 @@ class OverlayApp(tk.Tk):
             "show_nci": bool(self.show_nci.get()),
             "show_cps": bool(self.show_cps.get()),
             "show_bond_paths": bool(self.show_bond_paths.get()),
+            "qtaim_scope": self.qtaim_scope.get(),
             "show_labels": bool(self.show_labels.get()),
             "background": self.background.get(),
             "window_size": (int(self.image_width.get()), int(self.image_height.get())),
@@ -1797,6 +1900,7 @@ def parse_args():
     parser.add_argument("--show-molecule", choices=["0", "1"], default="1" if bool_setting(qtaim_graphics, "show_molecule", True) else "0")
     parser.add_argument("--show-nci", choices=["0", "1"], default="1")
     parser.add_argument("--show-cps", "--show-bcps", dest="show_cps", choices=["0", "1"], default="1")
+    parser.add_argument("--qtaim-scope", choices=QTAIM_SCOPES)
     parser.add_argument("--show-bond-paths", "--show-paths", dest="show_bond_paths", choices=["0", "1"], default="1" if bool_setting(qtaim_graphics, "show_bond_paths", True) else "0")
     parser.add_argument("--show-labels", choices=["0", "1"], default="1" if bool_setting(qtaim_graphics, "show_labels", True) else "0")
     parser.add_argument("--show-bcp-energy", choices=["0", "1"], default="1" if bool_setting(qtaim_graphics, "show_cp_energy", False) else "0")
@@ -1881,6 +1985,7 @@ def run_from_wavefunction(wavefunction_file: Path, args) -> bool:
         "show_nci": args.show_nci == "1",
         "show_cps": args.show_cps == "1",
         "show_paths": args.show_bond_paths == "1",
+        "qtaim_scope": args.qtaim_scope or "All",
         "show_labels": args.show_labels == "1",
         "background": args.background,
         "window_size": cli_window_size(args),
@@ -1909,6 +2014,11 @@ def run_from_wavefunction(wavefunction_file: Path, args) -> bool:
     root._nci_qtaim_auto_root = True
     install_dev_reload_shortcut(root, Path(__file__))
     try:
+        if args.qtaim_scope is None:
+            scope = choose_qtaim_scope(root)
+            if scope is None:
+                return False
+            build_kwargs["qtaim_scope"] = scope
         build_kwargs["parent_window"] = root
         build_overlay(**build_kwargs)
         root.mainloop()
@@ -1964,6 +2074,7 @@ def main():
             show_nci=args.show_nci == "1",
             show_cps=args.show_cps == "1",
             show_paths=args.show_bond_paths == "1",
+            qtaim_scope=args.qtaim_scope or "All",
             show_labels=args.show_labels == "1",
             background=args.background,
             window_size=cli_window_size(args),

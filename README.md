@@ -74,6 +74,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - organize saved ORCA inputs into named, persistent job queues and run them sequentially
 - prepare a privacy-redacted ORCA-progress prompt for a selected browser AI service
 - generate manuscript-ready computation summaries for experimental sections and supporting information
+- configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
 - launch HOMO-LUMO, ESP, NCI, QTAIM, TD-DFT, Crystal Habit, and interaction-energy calculations and visualizations.
 
@@ -111,8 +112,9 @@ If Windows warns about running a downloaded app, check that the file came from t
 
 CrystEngKit uses external chemistry programs that must be installed separately:
 
-- **[ORCA](https://www.faccts.de/orca/)**, for quantum-chemical calculations
-- **[orca_2aim](https://www.faccts.de/orca/)**, from the ORCA package, for creating wavefunction files
+- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, for quantum-chemical calculations
+- Choose the ORCA version and platform build you need from the Filebase, then select its executable in the Builder. The Builder checks executable identity without pinning a version. Available methods and keywords depend on the selected build.
+- **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, from the ORCA package, for creating wavefunction files
 - **[Multiwfn](http://sobereva.com/multiwfn/)**, for ESP, NCI, and QTAIM analysis
 
 The installer does not install ORCA or Multiwfn, because they have their own official download pages and license terms. If the installer reports that one of them is missing, install it from the official source and run the installer again. On Windows, setup offers Open Babel 3.1.1 as a checked optional component for additional molecular formats and Microsoft MPI Runtime as a checked optional component for parallel ORCA calculations; either checkbox can be cleared. If MPI is skipped or cannot be installed, CrystEngKit automatically defaults generated ORCA inputs to one process.
@@ -126,7 +128,7 @@ You need:
 - **Python 3.9 or newer**
 - the Python packages listed in `requirements.txt`
 - **[Open Babel](https://openbabel.org/)** for binary CDX and additional molecular formats
-- **[ORCA](https://www.faccts.de/orca/)**, **[orca_2aim](https://www.faccts.de/orca/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, and QTAIM workflow
+- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, and QTAIM workflow
 
 After downloading or cloning the repository, run the checker.
 
@@ -231,6 +233,10 @@ When an external output file is loaded, the Builder extracts the Cartesian coord
 
 #### Edit, synchronize, save, and convert input
 
+When the file in the Builder's browser field changes, **Show input** and
+**Show summary** load that project. Summary lookup uses matching job files.
+When an ORCA output is selected, **Show input** can load its matching input.
+
 `Show input` displays the editable input text. For a loaded ORCA or Gaussian
 input, manual text edits remain authoritative while the Builder controls stay
 unchanged. Changing a Builder-owned control regenerates the input after a short
@@ -285,6 +291,24 @@ Active jobs are recorded in the user configuration folder. If the Builder is clo
 Before rerunning a successfully completed job, the Builder warns that all same-basename result files may be overwritten and recommends a next unused name, such as `filename_01.inp` or `filename_02.inp`. Accepting the recommendation opens a Save As dialog prefilled with that name; ORCA starts only after the user saves the copied input under the suggested or another unused name. Choosing overwrite opens a second **ATTENTION — Are you sure?** confirmation.
 
 The Builder tries to generate `.wfn` and `.wfx` files automatically after every successful ORCA run. For older calculations, use `Generate WFN/WFX` when the matching `.out` and `.gbw` files are available.
+
+#### GFN-xTB and GFN-FF methods
+
+Check **or Native xTB** beside **Basis set** and choose a built-in ORCA 6.1
+method. The default is `Native-XTB2`. The other choices are `Native-XTB1`,
+`Native-spXTB1`, and `Native-spXTB2`. These are semiempirical electronic
+methods. Uncheck the box to return to your previous functional and basis
+settings. GFN-FF requires external xTB, so it is excluded from this selector.
+Existing inputs and manually entered external keywords still use the
+external xTB setup.
+See the [ORCA 6.1 manual](https://orca-manual.mpi-muelheim.mpg.de/contents/modelchemistries/semiempirical.html)
+for the executable setup and compatible solvent keywords.
+
+The Builder suppresses basis sets, RIJCOSX, DFT grids, and separate dispersion
+corrections for recognized xTB methods. It retains the DFT settings for when
+you switch back. Use these methods for energy or geometry optimization jobs.
+The Builder currently rejects frequency, TD-DFT, NMR, and density/ESP targets
+with these methods. PES scans and full native xTB interaction runs are unverified.
 
 #### ChemDraw CDXML/CDXM import
 
@@ -451,7 +475,10 @@ The solvent part is omitted for gas-phase calculations. Export dialogs suggest t
 
 ### Crystal Habit Builder
 
-Crystal Habit Builder runs a solvent-dependent crystal-morphology calculation sequence from a CIF structure. It uses CrystalClear for interaction and facet energetics, then CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulations and CGAspects for morphology inspection.
+
+
+Crystal Habit Builder a runs a solvent-dependent crystal-morphology calculation sequence from a CIF structure. It uses CrystalClear for interaction and facet energetics, then CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulations and CGAspects for morphology inspection.
+![alt text](orca_suite_advanced.png)
 
 The tool is available in the Input Builder's **Advanced** interface and reuses the CIF currently loaded in the Builder. See the [Crystal Habit Builder README](tools/crystal_habit/README.md) for setup and calculation details.
 
@@ -501,6 +528,12 @@ It uses wavefunction files such as:
 - `.wfx`; or
 - `.fchk`.
 
+Click **ESP map** to check for matching density and ESP cubes. When cubes
+exist, the prompt defaults to reuse and generates only the missing cube.
+Choose **No** to regenerate both, or **Cancel** to stop. If neither exists,
+the tool generates both. The extrema panel includes a **Live Multiwfn output**
+pane that displays the engine log as it arrives.
+
 When the ESP map viewer opens, its visualization-control panel opens beside it. Use the panel to adjust:
 
 - surface;
@@ -524,6 +557,9 @@ Creates noncovalent-interaction surfaces[^nci] from `.wfn` or `.wfx` files. It i
 
 It can also open the NCI + QTAIM overlay viewer when matching topology files are available.
 
+NCI looks for an existing RDG and sign(λ₂)ρ cube pair before generating cubes.
+During generation, the status shows the current stage and elapsed time.
+
 The NCI viewer uses the same side-by-side control arrangement. Surface and
 molecule controls update the existing PyVista scene in real time; NCI opacity
 changes only the interaction surface, not the molecular model.
@@ -539,6 +575,10 @@ Shows these QTAIM critical points[^qtaim] from `.wfn` or `.wfx` files and Multiw
 - cage critical points.
 
 The visualization settings include separate `Strong interaction CPs` and `Weak interaction CPs` checkboxes for BCP filtering, plus `CP energy` with `kJ/mol` or `kcal/mol` labels when `CPprop.txt` provides the required values. The color swatches in the visualization settings are clickable and can be used to change CP and QTAIM bond-path colors.
+
+Use **Intermolecular BCPs / paths** and **Intramolecular BCPs / paths**
+to filter contacts independently. Use **Manual BCP management** to edit the
+BCP list or remove selected entries or an index range.
 
 QTAIM visualization controls are kept in the narrow panel beside the PyVista
 viewer. Filtering, colors, labels, sizes, and display choices update the current
@@ -766,13 +806,40 @@ For consistent MO surface figures, orient and zoom one saved contact-sheet tile,
 
 4. Use the viewer to check the fragment assignment.
    
-   ![Dimer fragment assignment in the structure viewer](images/wiki/orca-input_viewer_1.png)
+   ![Dimer fragment assignment in the structure viewer](images/wiki/orca-input_viewer_3.png)
 
-5. Choose whether to include relaxed binding analysis and thermodynamic terms.
+5. Choose **Geometry optimization** or **Constrain all / SP**. The two
+   **Rigid** checkboxes apply only to dimer optimization:
 
-6. Click `Run Orca` to run this dimer individually. Do not add an intermolecular workflow to the ordinary job queue. The automatic workflow evaluates the dimer, isolated monomers A and B, and both monomers in the full dimer basis before calculating the interaction terms. Let the complete workflow finish before loading the next dimer.
+   | Fragment A | Fragment B | What can move during optimization |
+   | --- | --- | --- |
+   | Unchecked | Unchecked | Both fragments can translate, rotate, and relax internally. |
+   | Checked | Unchecked | A can translate and rotate as a rigid body. B can also relax internally. |
+   | Unchecked | Checked | B can translate and rotate as a rigid body. A can also relax internally. |
+   | Checked | Checked | Both fragments can translate and rotate. Each retains its internal geometry. |
 
-7. Review the final summary. It reports the five raw electronic energies, uncorrected interaction energy, BSSE magnitude, and counterpoise-corrected interaction energy in Eh, kcal/mol, and kJ/mol. When relaxed-fragment or thermochemical analysis is enabled, the available deformation, binding, enthalpy, and Gibbs-energy terms are added. Successful terms remain in the report if a later subjob fails, together with a crash note identifying the failed subjob.
+   Rigid fragments can change their separation and orientation. The Builder
+   writes atom-level fragment labels and a `RigidFrags` directive. Assign
+   both fragments before generating the input and use an ORCA build that
+   supports the directive. **Constrain all / SP** takes precedence over
+   both checkboxes and evaluates the input geometry without moving any atom.
+
+   Relaxed binding analysis is separate from frozen-geometry interaction
+   energy. The optional ΔH and ΔG calculations are experimental and off by
+   default in Advanced mode.
+
+6. Click `Run Orca` to run this dimer individually. The workflow evaluates
+   the dimer and the two isolated monomers at the dimer geometry. For
+   compatible electronic methods, it also runs both ghost-basis monomer
+   jobs. xTB and GFN-FF skip those jobs. The monitor shows the current
+   subjob and available SCF output.
+
+7. Review the final summary for the available raw energies and the
+   frozen-geometry interaction energy, ΔE = E(AB) − E(A) − E(B).
+   When both ghost-basis jobs succeed, the summary also reports BSSE and
+   the counterpoise-corrected interaction energy. Differences are given in
+   Eh, kcal/mol, and kJ/mol. Available results remain visible if a subjob
+   fails. The summary also lists tool-use records from the output.
 
 For distinct contacts extracted from a crystal, use single-point calculations
 on the experimental geometries when the goal is to compare those observed
@@ -1067,7 +1134,7 @@ tools/
 
 [^orca]: Neese, F.; Wennmohs, F.; Becker, U.; Riplinger, C. The ORCA quantum chemistry program package. *J. Chem. Phys.* **2020**, *152*, 224108. https://doi.org/10.1063/5.0004608; Neese, F. Software Update: The ORCA Program System—Version 6.0. *WIREs Comput. Mol. Sci.* **2025**, *15*, e70019. https://doi.org/10.1002/wcms.70019
 
-[^orca-site]: Official ORCA / FACCTs site: https://www.faccts.de/orca/ ; ORCA forum and downloads: https://orcaforum.kofo.mpg.de/
+[^orca-site]: Official ORCA downloads: https://orcaforum.kofo.mpg.de/filebase/
 
 [^gaussian]: Frisch, M. J.; Trucks, G. W.; Schlegel, H. B.; Scuseria, G. E.; Robb, M. A.; Cheeseman, J. R.; Scalmani, G.; Barone, V.; Petersson, G. A.; Nakatsuji, H.; et al. *Gaussian 16*, Revision C.01; Gaussian, Inc.: Wallingford, CT, 2016. https://gaussian.com/citation/
 

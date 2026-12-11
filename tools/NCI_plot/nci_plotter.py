@@ -964,7 +964,6 @@ class NCIPlotterApp:
             mode="determinate",
             style="Blue.Horizontal.TProgressbar",
         )
-        self.progress_bar.pack(fill="x", pady=(4, 0))
 
         self.viewer_controls_window = tk.Toplevel(self.root)
         self.viewer_controls_window.title("NCI Viewer Controls")
@@ -1130,7 +1129,7 @@ class NCIPlotterApp:
             self.progress_percent_value = value
             self.progress_value.set(value)
             if status is not None:
-                self.progress_status.set(f"Status: {status} ({value:5.1f} %)")
+                self.progress_status.set(f"Status: {status}")
 
         self.root.after(0, apply)
 
@@ -1420,7 +1419,7 @@ class NCIPlotterApp:
                         code = proc.poll()
                         elapsed = time.monotonic() - started
                         self.set_progress(
-                            self.estimated_cube_generation_progress(elapsed),
+                            20.0,
                             f"Generating NCI cubes with Multiwfn, elapsed {self.format_elapsed(elapsed)}",
                         )
                         if code is not None:
@@ -2007,8 +2006,10 @@ class NCIPlotterApp:
                     overlay_probe = importlib.util.module_from_spec(spec)
                     sys.modules[spec.name] = overlay_probe
                     spec.loader.exec_module(overlay_probe)
-                    qtaim_cp_file = overlay_probe.find_qtaim_cp_file(Path(wavefunction).parent, Path(wavefunction).stem)
-                    qtaim_path_file = overlay_probe.find_qtaim_path_file(Path(wavefunction).parent, Path(wavefunction).stem)
+                    wavefunction_file = Path(wavefunction)
+                    qtaim_cp_file, qtaim_path_file = overlay_probe.find_qtaim_overlay_files(
+                        wavefunction_file.parent, wavefunction_file.stem,
+                    )
             except Exception as exc:
                 self.log(f"WARNING: QTAIM overlay file discovery failed: {exc}")
                 qtaim_cp_file = None

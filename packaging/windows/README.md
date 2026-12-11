@@ -10,6 +10,10 @@ a checked optional component for additional molecular file formats. Users can
 clear either checkbox. If MPI is skipped or unavailable, CrystEngKit defaults
 ORCA inputs to one process.
 
+Download your preferred ORCA version and Windows build from the
+[ORCA Forum Filebase](https://orcaforum.kofo.mpg.de/filebase/) and select its
+executable in the Builder. Features depend on the chosen ORCA build.
+
 Build the offline installer from the repository root:
 
 ```powershell

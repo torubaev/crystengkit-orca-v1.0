@@ -143,8 +143,11 @@ def verify_from_output(
         })
         for token in tokens:
             upper = token.upper()
-            if not data["functional"] and upper in functional_lookup:
-                data["functional"] = functional_lookup[upper]
+            if not data["functional"]:
+                if upper in {"XTB0", "XTB1", "XTB2", "XTBFF"} or upper.startswith(("NATIVE-XTB", "NATIVE-SPXTB")):
+                    data["functional"] = token
+                elif upper in functional_lookup:
+                    data["functional"] = functional_lookup[upper]
             if not data["basis"] and upper in basis_lookup:
                 data["basis"] = basis_lookup[upper]
         data["dispersion"] = "D3BJ" if "D3BJ" in upper_tokens else ("D4" if "D4" in upper_tokens else "")
@@ -222,7 +225,14 @@ def render_report(summary: Mapping, github_url: str) -> List[str]:
         paragraphs.append(" ".join(extra))
     if settings.get("job_interaction"):
         geometry = "constrained optimized" if settings.get("job_opt") and (settings.get("freeze_all") or settings.get("freeze_heavy")) else ("optimized" if settings.get("job_opt") else "single-point")
-        paragraphs.append(f"Dimer interaction energy was calculated using single-point energies evaluated using {geometry} geometry with {functional} {basis}. Basis set superposition error (BSSE) was accounted using counterpoise correction scheme {_marker('BSSE', used)}.")
+        method = settings.get("functional", "").casefold().split()
+        xtb = any(keyword in {"xtb0", "xtb1", "xtb2", "xtbff"} or keyword.startswith(("native-xtb", "native-spxtb")) for keyword in method)
+        description = f"Dimer interaction energy was calculated using single-point energies evaluated using {geometry} geometry with {functional} {basis}."
+        if xtb:
+            description += " Conventional ghost-basis counterpoise was not applied."
+        else:
+            description += f" Basis set superposition error (BSSE) was accounted using counterpoise correction scheme {_marker('BSSE', used)}."
+        paragraphs.append(description)
     post = summary.get("post_processing", {})
     files = summary.get("analysis_files", {})
     if post.get("esp_mep_generated"):

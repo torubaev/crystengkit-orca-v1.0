@@ -64,13 +64,13 @@ EXPECTED_PROJECT_ITEMS = [
     Path("tools") / "NCI_QTAIM_overlay" / "nci_qtaim_overlay.py",
     Path("tools") / "qtaim-cp" / "qtaim.py",
     Path("tools") / "crystal_habit" / "crystal_habit_gui.py",
+    Path("tools") / "uspex" / "uspex_gui.py",
 ]
 
 OFFICIAL_LINKS = {
     "ORCA": [
-        ("ORCA official page", "https://www.faccts.de/orca/"),
         ("ORCA official installation guide", "https://www.faccts.de/docs/orca/6.0/tutorials/first_steps/install.html"),
-        ("ORCA downloads / forum", "https://orcaforum.kofo.mpg.de/app.php/dlext/"),
+        ("ORCA downloads", "https://orcaforum.kofo.mpg.de/filebase/"),
     ],
     "Multiwfn": [
         ("Multiwfn official page", "https://sobereva.com/multiwfn/"),

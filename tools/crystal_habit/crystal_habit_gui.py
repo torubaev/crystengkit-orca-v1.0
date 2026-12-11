@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from difflib import get_close_matches
+import hashlib
 import html
 import json
 import os
@@ -15,15 +17,54 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 
 APP_TITLE = "Crystal Habit Builder"
 APP_DIR = Path(__file__).resolve().parent
+
+
+def crystalclear_occ_executable(script: Path) -> Path:
+    return script.parent / "occ-0.9.7-windows-x86_64" / "bin" / "occ.exe"
+
+
+def validate_smd_solvents(occ_exe: Path, solvents: list[str], prompt=None) -> list[str]:
+    database = occ_exe.parent.parent / "share" / "occ" / "solvent" / "smd.json"
+    try:
+        data = json.loads(database.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not data:
+            raise ValueError("Expected a nonempty solvent database.")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot verify SMD solvent names in {database}: {exc}") from exc
+    names = {name.casefold(): name for name in data}
+    if prompt is not None:
+        corrected = []
+        for solvent in solvents:
+            while solvent.casefold() not in names:
+                matches = get_close_matches(solvent.casefold(), names, n=3)
+                replacement = prompt(solvent, [names[key] for key in matches])
+                if replacement is None:
+                    raise InterruptedError("SMD solvent correction cancelled.")
+                solvent = replacement.strip()
+            corrected.append(names[solvent.casefold()])
+        return list(dict.fromkeys(corrected))
+    invalid = []
+    for solvent in solvents:
+        if solvent.casefold() not in names:
+            matches = get_close_matches(solvent.casefold(), names, n=3)
+            hint = f" Try {', '.join(names[key] for key in matches)}." if matches else ""
+            invalid.append(f"• {solvent!r}.{hint}")
+    if invalid:
+        raise ValueError(
+            "OCC does not recognize these SMD solvent names:\n" + "\n".join(invalid)
+            + "\n\nEnter the database name, such as toluene, iodobenzene, or perfluorobenzene."
+        )
+    return list(dict.fromkeys(names[solvent.casefold()] for solvent in solvents))
 TOOLS_ROOT = APP_DIR.parent
 if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
 from app_identity import configure_tk_window_identity, install_dev_reload_shortcut, set_windows_app_id
+from shared.multiwfn_locator import builder_settings_paths
 from shared.tk_helpers import configure_builder_ui_style, load_header_icon, open_external_url
 
 CRYSTAL_HABIT_ICON_PATH = TOOLS_ROOT / "images" / "tr_crystal_habit_icon.png"
@@ -56,6 +97,8 @@ DEFAULT_CGASPECTS = Path(r"C:\Program Files\CrystoGen\CGAspects\CGAspects.exe")
 ORCA_TOOLS = TOOLS_ROOT
 
 SOLVENTS = (
+    ("Iodobenzene (C6H5I)", "iodobenzene"),
+    ("Perfluorobenzene (C6F6)", "perfluorobenzene"),
     ("Water", "water"),
     ("Methanol (MeOH)", "methanol"),
     ("Ethanol (EtOH)", "ethanol"),
@@ -210,6 +253,8 @@ class CrystalHabitApp(ttk.Frame):
         *,
         embedded: bool = False,
         initial_cif: str | os.PathLike[str] | None = None,
+        cgaspects_var: tk.StringVar | None = None,
+        save_program_settings=None,
     ) -> None:
         self.embedded = bool(embedded)
         self._owns_host_window = parent is None
@@ -244,7 +289,11 @@ class CrystalHabitApp(ttk.Frame):
         self.output_var = tk.StringVar(value=str(suggested_output) if suggested_output else "")
         self.crystalclear_var = tk.StringVar(value=str(DEFAULT_CRYSTALCLEAR))
         self.crystogen_var = tk.StringVar(value=str(DEFAULT_CRYSTOGEN))
-        self.cgaspects_var = tk.StringVar(value=str(DEFAULT_CGASPECTS))
+        self.cgaspects_var = (
+            cgaspects_var if cgaspects_var is not None
+            else tk.StringVar(value=self._load_cgaspects_setting())
+        )
+        self._save_program_settings = save_program_settings
         self.model_var = tk.StringVar(value="ce-1p")
         self.solvation_var = tk.StringVar(value="smd")
         self.radius_var = tk.StringVar(value="4.1")
@@ -277,6 +326,15 @@ class CrystalHabitApp(ttk.Frame):
         configure_builder_ui_style(self.host_window)
         style = ttk.Style(self.host_window)
         style.map("Primary.TButton", background=[("active", "#3b94df"), ("pressed", "#1f68a8")], foreground=[("active", "#ffffff")])
+        style.configure(
+            "CrystalHabitRun.TButton", background="#1e3a5f", foreground="#f8fafc",
+            padding=(12, 8), font=("Segoe UI", 9, "bold"),
+        )
+        style.map(
+            "CrystalHabitRun.TButton",
+            background=[("disabled", "#1e3a5f"), ("active", "#2a4b75")],
+            foreground=[("disabled", "#d7e1ee"), ("active", "#f8fafc")],
+        )
         style.configure("Danger.TButton", background="#b91c1c", foreground="#ffffff", padding=(12, 8), font=("Segoe UI", 9, "bold"))
         style.map(
             "Danger.TButton",
@@ -314,31 +372,53 @@ class CrystalHabitApp(ttk.Frame):
         body.grid(row=body_row, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1, uniform="cols")
         body.columnconfigure(1, weight=1, uniform="cols")
-        body.rowconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
 
-        setup = ttk.LabelFrame(body, text="Calculation setup")
-        setup.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
+        left = ttk.Frame(body)
+        right = ttk.Frame(body)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        right.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        left.columnconfigure(0, weight=1, uniform="setup")
+        left.columnconfigure(1, weight=1, uniform="setup")
+        left.rowconfigure(1, weight=1)
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(0, weight=1)
+
+        setup = ttk.LabelFrame(left, text="Calculation setup")
+        setup.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
         setup.columnconfigure(1, weight=1)
         self._path_row(setup, 0, "CIF file", self.cif_var, self._browse_cif)
         ttk.Button(setup, text="Preview", command=self.launch_structure_viewer).grid(row=0, column=3, padx=4, pady=5)
         self._path_row(setup, 1, "Results folder", self.output_var, self._browse_output)
+        ttk.Button(setup, text="Open project…", command=self.open_project).grid(row=1, column=3, padx=4, pady=5)
+        ttk.Button(setup, text="Recalculate in new run", command=lambda: self.start(force_new=True)).grid(
+            row=2, column=1, sticky="w", padx=4, pady=5
+        )
 
-        solvent_box = ttk.LabelFrame(body, text="Solvents")
-        solvent_box.grid(row=1, column=0, sticky="nsew", padx=(0, 6), pady=(0, 8))
-        ttk.Label(solvent_box, text="Choose or type a solvent:").grid(row=0, column=0, sticky="w", padx=5, pady=(2, 3))
+        solvent_box = ttk.LabelFrame(left, text="Solvents")
+        solvent_box.grid(row=1, column=0, sticky="nsew", padx=(0, 4))
+        ttk.Label(solvent_box, text="Choose or type a solvent:").grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=5, pady=(2, 3)
+        )
         self.solvent_combo = ttk.Combobox(
             solvent_box,
             textvariable=self.solvent_entry_var,
             values=[key for _, key in SOLVENTS],
             state="normal",
+            width=12,
         )
-        self.solvent_combo.grid(row=0, column=1, sticky="ew", padx=5, pady=(2, 3))
+        self.solvent_combo.grid(row=1, column=0, sticky="ew", padx=5, pady=(2, 3))
         self.solvent_combo.bind("<Return>", lambda _event: self.add_solvent())
-        ttk.Button(solvent_box, text="Add", command=self.add_solvent).grid(row=0, column=2, padx=5, pady=(2, 3))
+        ttk.Button(solvent_box, text="Add", command=self.add_solvent).grid(row=1, column=1, padx=5, pady=(2, 3))
 
+        added_solvents = ttk.LabelFrame(solvent_box, text="Added solvents")
+        added_solvents.grid(row=2, column=0, columnspan=2, sticky="nsew", padx=5, pady=(2, 5))
+        added_solvents.columnconfigure(0, weight=1)
+        added_solvents.rowconfigure(0, weight=1)
         self.solvent_list = tk.Listbox(
-            solvent_box,
-            height=3,
+            added_solvents,
+            height=8,
+            width=12,
             exportselection=False,
             bg="#ffffff",
             fg="#263348",
@@ -348,16 +428,19 @@ class CrystalHabitApp(ttk.Frame):
             relief="solid",
             borderwidth=1,
         )
-        self.solvent_list.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=5, pady=(2, 2))
+        self.solvent_list.grid(row=0, column=0, sticky="nsew")
+        solvent_scroll = ttk.Scrollbar(added_solvents, orient="vertical", command=self.solvent_list.yview)
+        solvent_scroll.grid(row=0, column=1, sticky="ns")
+        self.solvent_list.configure(yscrollcommand=solvent_scroll.set)
         solvent_actions = ttk.Frame(solvent_box, style="Panel.TFrame")
-        solvent_actions.grid(row=1, column=2, sticky="ns", padx=5, pady=2)
-        ttk.Button(solvent_actions, text="Remove", command=self.remove_solvent).pack(fill="x")
-        ttk.Button(solvent_actions, text="Clear", command=lambda: self.solvent_list.delete(0, "end")).pack(fill="x", pady=(4, 0))
-        solvent_box.columnconfigure(1, weight=1)
-        solvent_box.rowconfigure(1, weight=1)
+        solvent_actions.grid(row=3, column=0, columnspan=2, sticky="ew", padx=5, pady=(0, 5))
+        ttk.Button(solvent_actions, text="Remove", command=self.remove_solvent).pack(side="left")
+        ttk.Button(solvent_actions, text="Clear", command=lambda: self.solvent_list.delete(0, "end")).pack(side="left", padx=(4, 0))
+        solvent_box.columnconfigure(0, weight=1)
+        solvent_box.rowconfigure(2, weight=1)
 
-        parameters = ttk.LabelFrame(body, text="Parameters")
-        parameters.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=(6, 0), pady=(0, 8))
+        parameters = ttk.LabelFrame(left, text="Parameters")
+        parameters.grid(row=1, column=1, sticky="new", padx=(4, 0))
         fields = [
             ("Interaction model", self.model_var, ("ce-1p", "ce-2p", "ce-b3lyp", "ce-hf", "gfn2")),
             ("Solvation model", self.solvation_var, ("smd", "cosmo-rs", "none")),
@@ -368,17 +451,22 @@ class CrystalHabitApp(ttk.Frame):
             ("CrystoGen iterations", self.iterations_var, None),
             ("Maximum memory (MB)", self.memory_var, None),
         ]
-        for row, (label, var, values) in enumerate(fields):
-            ttk.Label(parameters, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=4)
-            widget = ttk.Combobox(parameters, textvariable=var, values=values, state="readonly") if values else ttk.Entry(parameters, textvariable=var)
-            widget.grid(row=row, column=1, sticky="ew", padx=4, pady=2)
-            parameters.grid_rowconfigure(row, minsize=25)
+        for index, (label, var, values) in enumerate(fields):
+            row, column = divmod(index, 2)
+            ttk.Label(parameters, text=label, wraplength=100).grid(row=2 * row, column=column, sticky="sw", padx=4, pady=(3, 0))
+            if values:
+                widget = ttk.Combobox(parameters, textvariable=var, values=values, state="readonly", width=10)
+            else:
+                widget = ttk.Entry(parameters, textvariable=var, width=9)
+            widget.grid(row=2 * row + 1, column=column, sticky="w", padx=4, pady=(0, 4))
+        parameters.columnconfigure(0, weight=1)
         parameters.columnconfigure(1, weight=1)
-        ttk.Button(parameters, text="Program paths…", command=self._program_paths).grid(row=len(fields), column=0, columnspan=2, sticky="ew", padx=4, pady=(4, 1))
+        ttk.Button(parameters, text="Program paths…", command=self._program_paths).grid(
+            row=len(fields), column=0, columnspan=2, sticky="w", padx=4, pady=(4, 1)
+        )
 
-        monitor = ttk.LabelFrame(body, text="Computation monitor")
-        monitor.grid(row=2, column=0, columnspan=2, sticky="nsew")
-        body.rowconfigure(2, weight=2)
+        monitor = ttk.LabelFrame(right, text="Computation monitor")
+        monitor.grid(row=0, column=0, sticky="nsew")
         monitor.columnconfigure(0, weight=1)
         monitor.rowconfigure(3, weight=1)
 
@@ -402,19 +490,34 @@ class CrystalHabitApp(ttk.Frame):
 
         buttons = ttk.Frame(monitor, style="Panel.TFrame")
         buttons.grid(row=2, column=0, sticky="ew", pady=(3, 6))
-        self.run_button = ttk.Button(buttons, text="Run calculation", style="Primary.TButton", command=self.start)
-        self.run_button.pack(side="left")
+        self.run_button = ttk.Button(buttons, text="Run calculation", style="CrystalHabitRun.TButton", command=self.start)
         self.stop_button = ttk.Button(buttons, text="Stop", style="Danger.TButton", command=self.stop, state="disabled")
-        self.stop_button.pack(side="left", padx=7)
-        ttk.Button(buttons, text="Open results folder", command=self.open_results).pack(side="left", padx=4)
-        self.report_button = ttk.Button(buttons, text="Show summary report", command=self.open_summary_report, state="disabled")
-        self.report_button.pack(side="left", padx=4)
+        results_button = ttk.Button(buttons, text="Results folder", command=self.open_results)
+        self.report_button = ttk.Button(buttons, text="Summary report", command=self.open_summary_report, state="disabled")
         self.aspects_button = ttk.Button(buttons, text="Open in CGAspects", command=self.open_cgaspects, state="disabled")
-        self.aspects_button.pack(side="left", padx=4)
-        ttk.Button(buttons, text="Clear log", command=lambda: self.log.delete("1.0", "end")).pack(side="right")
+        clear_button = ttk.Button(buttons, text="Clear log", command=lambda: self.log.delete("1.0", "end"))
+        for index, button in enumerate((
+            self.run_button, self.stop_button, clear_button,
+            results_button, self.report_button, self.aspects_button,
+        )):
+            row, column = divmod(index, 3)
+            buttons.columnconfigure(column, weight=1)
+            button.grid(row=row, column=column, sticky="ew", padx=2, pady=2)
 
-        self.log = tk.Text(monitor, wrap="none", bg="#ffffff", fg="#172033", insertbackground="#172033", relief="solid", borderwidth=1, font=("Consolas", 9))
-        self.log.grid(row=3, column=0, sticky="nsew")
+        log_frame = ttk.Frame(monitor)
+        log_frame.grid(row=3, column=0, sticky="nsew")
+        log_frame.columnconfigure(0, weight=1)
+        log_frame.rowconfigure(0, weight=1)
+        self.log = tk.Text(
+            log_frame, wrap="none", width=1, height=10, bg="#ffffff", fg="#172033",
+            insertbackground="#172033", relief="solid", borderwidth=1, font=("Consolas", 9),
+        )
+        self.log.grid(row=0, column=0, sticky="nsew")
+        log_vertical = ttk.Scrollbar(log_frame, orient="vertical", command=self.log.yview)
+        log_horizontal = ttk.Scrollbar(log_frame, orient="horizontal", command=self.log.xview)
+        log_vertical.grid(row=0, column=1, sticky="ns")
+        log_horizontal.grid(row=1, column=0, sticky="ew")
+        self.log.configure(yscrollcommand=log_vertical.set, xscrollcommand=log_horizontal.set)
         self.log.tag_configure("error", foreground="#b91c1c")
         self.log.tag_configure("success", foreground="#047857")
 
@@ -437,7 +540,7 @@ class CrystalHabitApp(ttk.Frame):
 
     def set_cif_path(self, value: str | os.PathLike[str] | None) -> None:
         """Synchronize the Builder's source CIF while preserving an active run."""
-        if self.worker and self.worker.is_alive():
+        if self.current_run_root or (self.worker and self.worker.is_alive()):
             return
         normalized = normalize_initial_cif(value)
         self.cif_var.set(normalized)
@@ -628,7 +731,32 @@ class CrystalHabitApp(ttk.Frame):
             ttk.Entry(frame, textvariable=var, width=70).grid(row=row, column=1, sticky="ew", padx=6, pady=5)
             ttk.Button(frame, text="Browse…", command=lambda v=var, ft=filetypes: self._browse_program(v, ft)).grid(row=row, column=2, pady=5)
         frame.columnconfigure(1, weight=1)
-        ttk.Button(frame, text="Close", style="Primary.TButton", command=window.destroy).grid(row=len(entries), column=0, columnspan=3, pady=(12, 0))
+        def close() -> None:
+            if self._save_program_settings is not None:
+                try:
+                    self._save_program_settings()
+                except OSError as exc:
+                    messagebox.showerror(APP_TITLE, f"Program settings could not be saved:\n{exc}", parent=window)
+                    return
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", close)
+        ttk.Button(frame, text="Close", style="Primary.TButton", command=close).grid(row=len(entries), column=0, columnspan=3, pady=(12, 0))
+
+    @staticmethod
+    def _load_cgaspects_setting() -> str:
+        for path in builder_settings_paths():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict):
+                return str(data.get("cgaspects_executable") or "")
+        return ""
+
+    def _cgaspects_executable(self) -> Path:
+        value = self.cgaspects_var.get().strip().strip('"')
+        return Path(os.path.expandvars(value)).expanduser() if value else DEFAULT_CGASPECTS
 
     @staticmethod
     def _browse_program(variable: tk.StringVar, filetypes) -> None:
@@ -656,9 +784,33 @@ class CrystalHabitApp(ttk.Frame):
         pending = self.solvent_entry_var.get().strip()
         if pending and pending not in values:
             values.append(pending)
+        if self.solvation_var.get() == "smd":
+            aliases = {
+                "c6h5i": "iodobenzene",
+                "iodobenzene": "iodobenzene",
+                "c6f6": "perfluorobenzene",
+                "hexafluorobenzene": "perfluorobenzene",
+                "perfluorobenzene": "perfluorobenzene",
+            }
+            values = list(dict.fromkeys(
+                aliases.get(value.casefold(), value)
+                for value in values
+            ))
         return values
 
-    def validate(self) -> dict[str, object]:
+    def _prompt_smd_solvent(self, solvent: str, matches: list[str]) -> str | None:
+        suggestions = ", ".join(matches) if matches else "no close matches"
+        self.log.insert("end", f"SMD solvent {solvent!r} is unknown. Suggested names: {suggestions}.\n", "error")
+        self.log.see("end")
+        return simpledialog.askstring(
+            "Correct SMD solvent",
+            f"OCC does not recognize {solvent!r}.\nClosest library matches: {suggestions}.\n\n"
+            "Confirm or enter an OCC solvent name. Cancel to stop before launch.",
+            initialvalue=matches[0] if matches else solvent,
+            parent=self,
+        )
+
+    def validate(self, *, prompt_smd: bool = False) -> dict[str, object]:
         cif = Path(self.cif_var.get().strip())
         if not cif.is_file() or cif.suffix.lower() != ".cif":
             raise ValueError("Select a valid CIF file.")
@@ -668,11 +820,19 @@ class CrystalHabitApp(ttk.Frame):
         paths = {
             "crystalclear": Path(self.crystalclear_var.get()),
             "crystogen": Path(self.crystogen_var.get()),
-            "cgaspects": Path(self.cgaspects_var.get()),
+            "cgaspects": self._cgaspects_executable(),
         }
         for name in ("crystalclear", "crystogen"):
             if not paths[name].is_file():
                 raise ValueError(f"Program not found: {paths[name]}")
+        occ_exe = crystalclear_occ_executable(paths["crystalclear"])
+        if not occ_exe.is_file():
+            raise ValueError(f"OCC executable was not found: {occ_exe}")
+        solvation = self.solvation_var.get()
+        if solvation == "smd":
+            solvents = validate_smd_solvents(
+                occ_exe, solvents, prompt=self._prompt_smd_solvent if prompt_smd else None,
+            )
         radius = float(self.radius_var.get())
         dmin = float(self.dmin_var.get())
         threads = int(self.threads_var.get())
@@ -684,40 +844,212 @@ class CrystalHabitApp(ttk.Frame):
         return {
             "cif": cif, "solvents": solvents, "paths": paths,
             "output": validate_results_folder(self.output_var.get()), "model": self.model_var.get(),
-            "solvation": self.solvation_var.get(), "radius": radius, "dmin": dmin,
+            "solvation": solvation, "radius": radius, "dmin": dmin,
             "threads": threads, "temperature": temperature, "iterations": iterations,
             "memory": memory,
         }
 
-    def start(self) -> None:
+    @staticmethod
+    def _read_project(root: Path) -> dict:
+        settings_file = root / "gui-settings.json"
+        data = json.loads(settings_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("solvents"), list) or not data.get("cif"):
+            raise ValueError("This folder does not contain valid Crystal Habit project settings.")
+        if not all(isinstance(item, str) and item.strip() for item in data["solvents"]):
+            raise ValueError("The saved project has an invalid solvent list.")
+        saved_cif = root / "inputs" / Path(data["cif"]).name
+        data["cif"] = saved_cif if saved_cif.is_file() else Path(data["cif"])
+        data["output"] = root.parent
+        return data
+
+    @staticmethod
+    def _saved_morphology(root: Path, config: dict, solvent: str) -> Path | None:
+        safe = safe_name(solvent)
+        folder = root / "CrystalGrower" / safe
+        prefix = f".{Path(config['cif']).stem}_{safe}"
+        xyz = folder / f"{prefix}_CGAspects.XYZ"
+        parameters = folder / f"{prefix}_simulation_parameters.txt"
+        try:
+            if not xyz.is_file() or xyz.stat().st_size == 0:
+                return None
+            text = parameters.read_text(encoding="utf-8", errors="replace")
+            iterations = int(config["iterations"])
+            if re.search(rf"Total iterations completed[^\r\n]*\b{iterations}\b", text):
+                return xyz
+        except (OSError, KeyError, TypeError, ValueError):
+            pass
+        return None
+
+    def open_project(self) -> None:
+        if self.worker and self.worker.is_alive():
+            return
+        initial = self.current_run_root or Path(self.output_var.get())
+        selected = filedialog.askopenfilename(
+            parent=self, title="Open Crystal Habit project settings",
+            initialdir=initial, filetypes=[("Crystal Habit settings", "gui-settings.json")],
+        )
+        if not selected:
+            return
+        root = Path(selected).parent
+        try:
+            data = self._read_project(root)
+        except (OSError, ValueError, TypeError) as exc:
+            messagebox.showerror(APP_TITLE, str(exc), parent=self)
+            return
+        self.current_run_root = root
+        self.current_config = data
+        self.cif_var.set(str(data["cif"]))
+        self.output_var.set(str(data["output"]))
+        for key in ("model", "solvation", "radius", "dmin", "threads", "temperature", "iterations", "memory"):
+            if key in data:
+                getattr(self, f"{key}_var").set(data[key])
+        self.solvent_list.delete(0, "end")
+        for solvent in data["solvents"]:
+            self.solvent_list.insert("end", solvent)
+        self.solvent_entry_var.set("")
+        completed = {
+            solvent: xyz for solvent in data["solvents"]
+            if (xyz := self._saved_morphology(root, data, solvent)) is not None
+        }
+        self.final_xyz = next(iter(completed.values()), None)
+        self.stage_var.set("Project loaded")
+        self.solvent_status_var.set("—")
+        self.progress_var.set(100 * len(completed) / max(len(data["solvents"]), 1))
+        self.progress_text_var.set(f"{len(completed)}/{len(data['solvents'])} completed")
+        self.report_button.configure(state="normal")
+        self.aspects_button.configure(state="normal" if self.final_xyz else "disabled")
+        self.log.delete("1.0", "end")
+        self.log.insert("end", f"Project loaded: {root}\nValidated results: {', '.join(completed) or 'none'}\n")
+        self.log.insert("end", "Select a solvent to view its morphology. Add solvents and run to continue.\n")
+
+    @staticmethod
+    def _project_matches(root: Path, saved: dict, config: dict) -> bool:
+        keys = ("model", "solvation", "radius", "dmin", "temperature", "iterations", "memory")
+        if any(saved.get(key) != config[key] for key in keys):
+            return False
+        if saved.get("output") != config["output"] or saved["cif"].name != config["cif"].name:
+            return False
+        try:
+            digest = hashlib.sha256(config["cif"].read_bytes()).hexdigest()
+            if saved.get("cif_sha256"):
+                return digest == saved["cif_sha256"]
+            # Legacy runs have no CIF checksum. Only reuse the same unchanged source path.
+            return (saved["cif"].resolve() == config["cif"].resolve()
+                    and config["cif"].stat().st_mtime <= (root / "gui-settings.json").stat().st_mtime)
+        except OSError:
+            return False
+
+    def _matching_project(self, config: dict) -> tuple[Path, dict] | None:
+        preferred = self.current_run_root
+        if preferred:
+            roots = [preferred]
+        else:
+            prefix = f"{config['cif'].stem}_habit_"
+            output = config["output"]
+            roots = sorted(
+                (p for p in output.iterdir() if p.is_dir() and p.name.startswith(prefix)),
+                reverse=True,
+            ) if output.is_dir() else []
+        for root in roots:
+            try:
+                saved = self._read_project(root)
+                if self._project_matches(root, saved, config):
+                    return root, saved
+            except (OSError, ValueError, TypeError):
+                continue
+        return None
+
+    def start(self, *, force_new: bool = False) -> None:
         if self.worker and self.worker.is_alive():
             return
         try:
-            config = self.validate()
+            config = self.validate(prompt_smd=True)
+        except InterruptedError:
+            return
         except Exception as exc:
             messagebox.showerror(APP_TITLE, str(exc), parent=self)
             return
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        run_root = config["output"] / f"{config['cif'].stem}_habit_{stamp}"
-        run_root.mkdir(parents=True, exist_ok=False)
+        if config["solvation"] == "smd":
+            self.solvent_list.delete(0, "end")
+            for solvent in config["solvents"]:
+                self.solvent_list.insert("end", solvent)
+            self.solvent_entry_var.set("")
+        completed = {}
+        try:
+            match = None if force_new else self._matching_project(config)
+            run_root = None
+            if match:
+                candidate, saved = match
+                choice = messagebox.askyesnocancel(
+                    APP_TITLE,
+                    f"Matching project found:\n{candidate}\n\n"
+                    "Yes: continue and skip completed solvents.\n"
+                    "No: recalculate in a new run.\nCancel: return to the setup.",
+                    parent=self,
+                )
+                if choice is None:
+                    return
+                if choice:
+                    run_root = candidate
+                    previous = saved["solvents"]
+                    completed = {
+                        solvent: xyz for solvent in previous
+                        if (xyz := self._saved_morphology(run_root, saved, solvent)) is not None
+                    }
+                    config["solvents"] = list(dict.fromkeys([*config["solvents"], *completed]))
+                    if all(solvent in completed for solvent in config["solvents"]):
+                        self.current_run_root = run_root
+                        self.current_config = saved
+                        self.final_xyz = next(iter(completed.values()))
+                        self.report_button.configure(state="normal")
+                        self.aspects_button.configure(state="normal")
+                        self.stage_var.set("Completed")
+                        messagebox.showinfo(APP_TITLE, "All requested solvents are already complete.", parent=self)
+                        return
+            elif self.current_run_root and not force_new:
+                if not messagebox.askokcancel(
+                    APP_TITLE, "Settings changed. Start a new run and keep the previous results?", parent=self
+                ):
+                    return
+
+            if run_root is None:
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                run_root = config["output"] / f"{config['cif'].stem}_habit_{stamp}"
+                suffix = 2
+                while run_root.exists():
+                    run_root = config["output"] / f"{config['cif'].stem}_habit_{stamp}_{suffix}"
+                    suffix += 1
+                run_root.mkdir(parents=True, exist_ok=False)
+            snapshot = run_root / "inputs" / config["cif"].name
+            snapshot.parent.mkdir(exist_ok=True)
+            if not snapshot.is_file():
+                shutil.copy2(config["cif"], snapshot)
+            config["cif_sha256"] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+            config["cif"] = snapshot
+            settings = {k: str(v) if isinstance(v, Path) else v for k, v in config.items() if k != "paths"}
+            settings["paths"] = {k: str(v) for k, v in config["paths"].items()}
+            pending_settings = run_root / "gui-settings.json.pending"
+            pending_settings.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+            pending_settings.replace(run_root / "gui-settings.json")
+        except OSError as exc:
+            messagebox.showerror(APP_TITLE, f"Could not save the project:\n{exc}", parent=self)
+            return
         self.current_run_root = run_root
         self.current_config = config
-        self.final_xyz = None
+        self.final_xyz = next(iter(completed.values()), None)
         self.stop_event.clear()
         self.started_at = time.time()
         self.progress_var.set(0)
         self.progress_text_var.set("0%")
         self.log.delete("1.0", "end")
+        if config["solvation"] == "smd":
+            self.log.insert("end", "Verified OCC SMD solvents: " + ", ".join(config["solvents"]) + "\n")
         self.run_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.aspects_button.configure(state="disabled")
         self.report_button.configure(state="normal")
-        (run_root / "gui-settings.json").write_text(
-            json.dumps({k: str(v) if isinstance(v, Path) else v for k, v in config.items() if k != "paths"} | {"paths": {k: str(v) for k, v in config["paths"].items()}}, indent=2),
-            encoding="utf-8",
-        )
-        self._write_summary_report(config, run_root, "Running")
-        self.worker = threading.Thread(target=self._run_all, args=(config, run_root), daemon=True)
+        self._write_summary_report(config, run_root, "Running", list(completed))
+        self.worker = threading.Thread(target=self._run_all, args=(config, run_root, completed), daemon=True)
         self.worker.start()
 
     def stop(self) -> None:
@@ -727,13 +1059,16 @@ class CrystalHabitApp(ttk.Frame):
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         self._emit("log", "Stop requested.\n")
 
-    def _run_all(self, config: dict[str, object], run_root: Path) -> None:
-        completed_solvents: list[str] = []
+    def _run_all(self, config: dict[str, object], run_root: Path, completed: dict[str, Path]) -> None:
+        completed_solvents = list(completed)
         try:
             total = len(config["solvents"])
             for index, solvent in enumerate(config["solvents"]):
                 if self.stop_event.is_set():
                     raise InterruptedError("Calculation stopped by user.")
+                if solvent in completed:
+                    self._emit("log", f"Reusing completed result for {solvent}: {completed[solvent]}\n")
+                    continue
                 self._emit("solvent", solvent)
                 self._emit("stage", "CrystalClear")
                 crystal_dir = self._run_crystalclear(config, run_root, solvent, index, total)
@@ -758,7 +1093,7 @@ class CrystalHabitApp(ttk.Frame):
     def _run_crystalclear(self, config, run_root: Path, solvent: str, index: int, total: int) -> Path:
         output = run_root / "CrystalClear" / safe_name(solvent)
         output.mkdir(parents=True, exist_ok=True)
-        occ_exe = config["paths"]["crystalclear"].parent / "occ-0.9.7-windows-x86_64" / "bin" / "occ.exe"
+        occ_exe = crystalclear_occ_executable(config["paths"]["crystalclear"])
         if not occ_exe.is_file():
             raise RuntimeError(f"OCC executable was not found: {occ_exe}")
         command = [
@@ -778,16 +1113,21 @@ class CrystalHabitApp(ttk.Frame):
                 self._emit("log", line)
                 match = re.search(r"(\d+)/(\d+)\s+(\d+)%", line)
                 if match:
-                    within = int(match.group(3)) / 100
-                    overall = ((index + within * 0.5) / total) * 100
-                    self._emit("progress", (overall, f"CrystalClear dimer {match.group(1)}/{match.group(2)}"))
+                    completed, count = int(match.group(1)), int(match.group(2))
+                    if count > 0:
+                        self._emit("progress", (100 * min(completed, count) / count, f"CrystalClear dimer {completed}/{count}"))
                 match = re.search(r"Completed solvent comparison:\s*(.+)$", line.strip())
                 if match:
                     completed_root = Path(match.group(1).strip())
         if self.process and self.process.returncode != 0:
             raise RuntimeError(f"CrystalClear failed for {solvent}; see {log_path}")
         if completed_root is None or not completed_root.is_dir():
-            candidates = sorted(output.glob(f"{config['cif'].stem}_{config['model']}_*"), key=lambda p: p.stat().st_mtime, reverse=True)
+            prefix = f"{config['cif'].stem}_{config['model']}_"
+            candidates = sorted(
+                (p for p in output.iterdir() if p.is_dir() and p.name.startswith(prefix)),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
             completed_root = candidates[0] if candidates else None
         if completed_root is None:
             raise RuntimeError(f"Could not locate CrystalClear results for {solvent}.")
@@ -835,9 +1175,7 @@ class CrystalHabitApp(ttk.Frame):
                     match = re.search(r"Iterations\s+(\d+)", line)
                     if match:
                         current = min(int(match.group(1)), iterations)
-                        within = current / iterations
-                        overall = ((index + 0.5 + within * 0.5) / total) * 100
-                        self._emit("progress", (overall, f"CrystoGen {current:,}/{iterations:,}"))
+                        self._emit("progress", (100 * current / iterations, f"CrystoGen {current:,}/{iterations:,}"))
             if self.process and self.process.returncode != 0:
                 raise RuntimeError(f"Crystal Grower failed for {solvent}.")
             # Copy the completed working files before validation so diagnostics
@@ -891,6 +1229,8 @@ class CrystalHabitApp(ttk.Frame):
                     self.log.see("end")
                 elif kind == "stage":
                     self.stage_var.set(str(value))
+                    self.progress_var.set(0)
+                    self.progress_text_var.set("Waiting for progress")
                 elif kind == "solvent":
                     self.solvent_status_var.set(str(value))
                 elif kind == "progress":
@@ -902,8 +1242,6 @@ class CrystalHabitApp(ttk.Frame):
                     self.stage_var.set("Completed")
                     self.log.insert("end", f"\n{value}\n", "success")
                     self.aspects_button.configure(state="normal" if self.final_xyz else "disabled")
-                    if self.final_xyz:
-                        self.open_cgaspects()
                     messagebox.showinfo(APP_TITLE, str(value), parent=self)
                 elif kind == "stopped":
                     self._finish_controls()
@@ -973,7 +1311,7 @@ th {{ width: 30%; background: #f4f6f9; }} code {{ color: #263348; }} .small {{ c
 <div class="status">{esc(status)}</div>
 <p class="small">Generated {esc(time.strftime('%Y-%m-%d %H:%M:%S'))}</p>
 {note_html}
-<h2>Scientific procedure</h2>
+<h2>Methods</h2>
 <p>CrystalClear, executed through OCC 0.9.7, was used to calculate solvent-dependent crystal interaction and facet energetics. The resulting molecular structure and interaction net were supplied to CrystoGen/CrystalGrower for a kinetic Monte Carlo simulation of crystal growth and habit.</p>
 <h2>Calculation</h2>
 <table>
@@ -1016,31 +1354,31 @@ th {{ width: 30%; background: #f4f6f9; }} code {{ color: #263348; }} .small {{ c
             messagebox.showerror(APP_TITLE, "The summary report could not be created.", parent=self)
 
     def open_cgaspects(self) -> None:
-        exe = Path(self.cgaspects_var.get())
+        exe = self._cgaspects_executable()
         if not exe.is_file():
             messagebox.showerror(APP_TITLE, "CGAspects executable was not found.", parent=self)
             return
-        if not self.final_xyz or not self.final_xyz.is_file():
-            messagebox.showwarning(APP_TITLE, "No completed CGAspects XYZ file is available.", parent=self)
+        selected = self.solvent_list.curselection()
+        xyz = self.final_xyz
+        if selected and self.current_run_root and self.current_config:
+            solvent = self.solvent_list.get(selected[0])
+            xyz = self._saved_morphology(self.current_run_root, self.current_config, solvent)
+        if not xyz or not xyz.is_file():
+            messagebox.showwarning(APP_TITLE, "No completed CGAspects XYZ file is available for this selection.", parent=self)
             return
-        stage = Path(tempfile.mkdtemp(prefix="CrystalHabit_CGAspects_"))
-        staged_xyz = stage / self.final_xyz.name
+        xyz = xyz.resolve()
         try:
-            shutil.copy2(self.final_xyz, staged_xyz)
-            process = subprocess.Popen([str(exe), str(staged_xyz)], cwd=str(stage))
-        except Exception as exc:
-            shutil.rmtree(stage, ignore_errors=True)
+            subprocess.Popen([str(exe.resolve())], cwd=str(xyz.parent))
+        except OSError as exc:
             messagebox.showerror(APP_TITLE, f"CGAspects could not be opened:\n{exc}", parent=self)
             return
 
-        self.log.insert("end", f"\nOpened CGAspects with {self.final_xyz.name}\n")
+        self.clipboard_clear()
+        self.clipboard_append(str(xyz))
+        self.log.insert(
+            "end", f"\nStarted CGAspects. Use its Open dialog and paste the copied XYZ path:\n{xyz}\n"
+        )
         self.log.see("end")
-
-        def cleanup_after_exit() -> None:
-            process.wait()
-            shutil.rmtree(stage, ignore_errors=True)
-
-        threading.Thread(target=cleanup_after_exit, daemon=True).start()
 
     def prepare_for_parent_close(self) -> bool:
         if self.worker and self.worker.is_alive():

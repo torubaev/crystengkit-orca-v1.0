@@ -7,6 +7,7 @@ import importlib
 import importlib.util
 import datetime
 import platform
+import queue
 import re
 import signal
 import shutil
@@ -82,6 +83,7 @@ DEFAULT_NCI_SCRIPT = TOOLS_ROOT / "NCI_plot" / "nci_plotter.py"
 DEFAULT_QTAIM_SCRIPT = TOOLS_ROOT / "qtaim-cp" / "qtaim.py"
 DEFAULT_TD_DFT_SCRIPT = TOOLS_ROOT / Path("TD_DFT") / "td_dft_module.py"
 DEFAULT_CRYSTAL_HABIT_SCRIPT = TOOLS_ROOT / "crystal_habit" / "crystal_habit_gui.py"
+DEFAULT_USPEX_SCRIPT = TOOLS_ROOT / "uspex" / "uspex_gui.py"
 
 
 def _read_app_version() -> str:
@@ -1629,6 +1631,21 @@ GAUSSIAN_INPUT_EXTENSIONS = {".gjf", ".com", ".gau", ".gjc"}
 OUTPUT_STRUCTURE_EXTENSIONS = {".out", ".log"}
 STRUCTURE_INPUT_EXTENSIONS = {".xyz", ".cif", ".inp"} | OPEN_BABEL_EXTENSIONS | GAUSSIAN_INPUT_EXTENSIONS | OUTPUT_STRUCTURE_EXTENSIONS
 
+ORCA_XTB_METHODS = ("XTB0", "XTB1", "XTB2", "Native-XTB1", "Native-XTB2",
+                    "Native-spXTB1", "Native-spXTB2", "XTBFF")
+
+
+def is_orca_xtb(method: str) -> bool:
+    return any(token.casefold() in {item.casefold() for item in ORCA_XTB_METHODS}
+               for token in method.split())
+
+
+def automatic_wfn_wfx_requested(data: Optional[Dict]) -> bool:
+    """Return whether this run explicitly requested automatic wavefunction export."""
+    settings = data or {}
+    return bool(settings.get("job_wfn_wfx") or settings.get("job_esp_mep"))
+
+
 ORCA_FUNCTIONALS = sorted({
     "HF","BP86","BLYP","PBE","PBE0","B3LYP","B3LYP/G","TPSSh","TPSS0","TPSS","M06L","M06","M062X",
     "B97M-V","B97M-D3BJ","B97M-D4","SCANfunc","r2SCAN","r2SCANh","r2SCAN0","CAM-B3LYP","LC-BLYP",
@@ -3129,7 +3146,8 @@ class StructureParser:
             if len(parts) < 4:
                 continue
             try:
-                atoms.append((clean_symbol(parts[0]), float(parts[1]), float(parts[2]), float(parts[3])))
+                atom = re.sub(r"\(\d+\)$", "", parts[0])
+                atoms.append((clean_symbol(atom), float(parts[1]), float(parts[2]), float(parts[3])))
             except Exception as exc:
                 raise ValueError(f"Invalid ORCA xyz atom line: {raw}") from exc
 
@@ -3505,7 +3523,8 @@ def validate_engine_choices(program: str, functional: str, basis: str, solvent_t
     basis = basis.strip()
     if not functional:
         errors.append("Functional / method field is empty.")
-    if not basis:
+    xtb = program == "ORCA" and is_orca_xtb(functional)
+    if not basis and not xtb:
         errors.append("Basis-set field is empty.")
 
     solvent = resolve_solvent(solvent_text) if solvent_text.strip() else None
@@ -3513,9 +3532,9 @@ def validate_engine_choices(program: str, functional: str, basis: str, solvent_t
         warnings.append("Solvent was not found in the official ORCA SMD solvent list; ORCA/Gaussian may still accept it if the name matches their solvent keywords.")
 
     if program == "ORCA":
-        if functional and functional not in ORCA_FUNCTIONALS:
+        if functional and functional not in ORCA_FUNCTIONALS and not xtb:
             warnings.append(f'Functional "{functional}" is not in the built-in ORCA library.')
-        if basis and basis not in ORCA_BASIS:
+        if basis and basis not in ORCA_BASIS and not xtb:
             warnings.append(f'Basis set "{basis}" is not in the built-in ORCA library.')
         if "/" in functional:
             warnings.append("ORCA expects method and basis as separate tokens, not a combined method/basis string.")
@@ -3585,6 +3604,24 @@ def text_search_match_ranges(text: str, query: str) -> List[Tuple[int, int]]:
 
 
 def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, str]]) -> str:
+    xtb = is_orca_xtb(data["functional"])
+    if xtb:
+        unsupported = (
+            ("job_tddft", "TD-DFT"), ("job_nmr", "NMR"), ("job_density", "Density / ESP output"),
+            ("job_esp", "ESP / MEP"), ("job_freq", "Frequencies"),
+            ("interaction_thermo", "Dimer thermochemistry"),
+        )
+        conflicts = [label for key, label in unsupported if data.get(key)]
+        if conflicts:
+            raise ValueError(
+                f"{', '.join(conflicts)} unavailable for xTB in the Builder. "
+                "Choose single-point energy or geometry optimization, or switch to an appropriate electronic method."
+            )
+        if solvent and re.search(r"(?i)\bALPB\s*\(", data["functional"]):
+            raise ValueError("Choose one solvent treatment: ALPB in the method or SMD in the Solvent field.")
+        if solvent and not data["functional"].casefold().startswith("native-"):
+            raise ValueError("Use a documented ALPB(solvent) keyword in the method field for external xTB and leave the SMD field empty.")
+        data = dict(data, basis="", grid="", dispersion="", ri_jcosx=False, tight_scf=False, print_mos=False)
     grid_kw, grid_warnings = normalize_orca_grid_keyword(data.get("grid", ""))
     if grid_warnings:
         existing = data.get("_warnings", [])
@@ -3598,6 +3635,16 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
     tddft_frequencies = bool(data.get("job_tddft") and tddft_settings.get("excited_state_frequencies"))
     effective_opt = bool(data["job_opt"] or tddft_optimization)
     effective_freq = bool(data["job_freq"] or tddft_frequencies)
+    frozen = set(data.get("fragment_frozen_indices", ())) if effective_opt else set()
+    if any(index < 0 or index >= len(structure.atoms) for index in frozen):
+        raise ValueError("Fragment constraint atom index is outside the structure.")
+    if data.get("freeze_heavy"):
+        frozen.update(i for i, atom in enumerate(structure.atoms) if atom[0].upper() != "H")
+    if data.get("freeze_all"):
+        frozen.update(range(len(structure.atoms)))
+    fixed_geometry = bool(effective_opt and data.get("fragment_frozen_indices") and len(frozen) == len(structure.atoms))
+    if fixed_geometry:
+        effective_opt = effective_freq = False
     tddft_fragment = str(data.get("tddft_block", "") or "").strip()
     tddft_moread = bool(
         data.get("job_tddft")
@@ -3608,7 +3655,7 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
         # placement marker; merge it into the Builder-owned main keyword line.
         tddft_fragment = re.sub(r"(?im)^\s*!\s+MOREAD\s*\r?\n?", "", tddft_fragment).strip()
 
-    kw = [data["functional"], data["basis"]]
+    kw = [value for value in (data["functional"], data["basis"]) if value]
     if disp_kw:
         kw.append(disp_kw)
     use_rijcosx = bool(data["ri_jcosx"]) and basis_supports_orca_rijcosx(data.get("basis", ""))
@@ -3631,7 +3678,7 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
         kw.append("MOREAD")
     if data["job_density"] or data["job_esp"]:
         kw.append("KeepDens")
-    if data["job_sp"] and not data["job_opt"] and not data["job_freq"] and not data["job_tddft"] and not data["job_nmr"]:
+    if fixed_geometry or (data["job_sp"] and not effective_opt and not effective_freq and not data["job_tddft"] and not data["job_nmr"]):
         kw.append("SP")
 
     try:
@@ -3640,19 +3687,29 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
         nprocs = 1
     lines = ["! " + " ".join(kw), "", "%pal", f"  nprocs {nprocs}", "end"]
     # --- Constraints (auto-generated) ---
-    if effective_opt:
-        atoms = structure.atoms
-        constraints = []
-        if data.get("freeze_all"):
-            for i, (_sym, *_rest) in enumerate(atoms):
-                constraints.append(f"{{ C {i} C }}")
-        elif data.get("freeze_heavy"):
-            for i, (sym, *_rest) in enumerate(atoms):
-                if sym.upper() != "H":
-                    constraints.append(f"{{ C {i} C }}")
-        if constraints:
+    extra = data.get("extra", "").rstrip()
+    if fixed_geometry:
+        lines.append("# All fragment atoms are fixed; using a single-point calculation.")
+    if effective_opt and frozen:
+        geom = re.search(r"(?im)^\s*%geom\b", extra)
+        if geom:
+            tail = extra[geom.end():]
+            block = re.match(r"(?is)\s*Constraints\b(.*?)\bend\b", tail)
+            if block:
+                for start, stop in re.findall(r"(?i)\{\s*C\s+(\d+)(?::(\d+))?\s+C\s*\}", block[1]):
+                    frozen.difference_update(range(int(start), int(stop or start) + 1))
+                position = geom.end() + block.start(1)
+                extra = extra[:position] + "".join(f"\n    {{ C {i} C }}" for i in sorted(frozen)) + "\n" + extra[position:]
+            elif re.search(r"(?im)^\s*Constraints\b", tail.split("%", 1)[0]):
+                raise ValueError("Place the existing Constraints block first inside %geom to merge fragment constraints.")
+            else:
+                position = geom.end()
+                extra = extra[:position] + "\n  Constraints\n" + "".join(
+                    f"    {{ C {i} C }}\n" for i in sorted(frozen)
+                ) + "  end\n" + extra[position:]
+        else:
             lines += ["", "%geom", "  Constraints"]
-            lines += ["    " + c for c in constraints]
+            lines += [f"    {{ C {i} C }}" for i in sorted(frozen)]
             lines += ["  end", "end"]
 
 
@@ -3668,10 +3725,33 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
     if data["print_mos"] or data["job_density"] or data["job_esp"]:
         lines += ["", "%output", f"  Print[P_MOs] {1 if data['print_mos'] else 0}", f"  Print[P_OrbEn] {2 if data['print_mos'] else 0}", "end"]
 
-    if data["extra"]:
-        lines += ["", data["extra"].rstrip()]
+    xyz = structure.xyz_block()
+    rigid = data.get("rigid_fragments", ())
+    if effective_opt and rigid:
+        groups = data["rigid_fragment_groups"]
+        assigned = [index for group in groups for index in group]
+        if sorted(assigned) != list(range(len(structure.atoms))):
+            raise ValueError("Rigid optimization requires two nonoverlapping fragments covering all atoms.")
+        fragment_ids = {index: number for number, group in enumerate(groups, 1) for index in group}
+        xyz = "\n".join(
+            re.sub(r"^(\s*\S+)", lambda match: f"{match[1]}({fragment_ids[index]})", line)
+            for index, line in enumerate(xyz.splitlines())
+        )
+        directive = "  RigidFrags {" + " ".join(map(str, rigid)) + "} end"
+        geom = re.search(r"(?im)^\s*%geom\b", extra)
+        if geom:
+            if re.search(r"(?i)\bRigidFrags\b", extra):
+                raise ValueError("Use either the Builder rigid-fragment controls or a manual RigidFrags directive.")
+            extra = extra[:geom.end()] + "\n" + directive + "\n" + extra[geom.end():]
+        elif "%geom" in lines:
+            lines.insert(lines.index("%geom") + 1, directive)
+        else:
+            lines += ["", "%geom", directive, "end"]
 
-    lines += ["", f"* xyz {data['charge']} {data['multiplicity']}", structure.xyz_block(), "*", ""]
+    if extra:
+        lines += ["", extra]
+
+    lines += ["", f"* xyz {data['charge']} {data['multiplicity']}", xyz, "*", ""]
     return "\n".join(lines)
 
 
@@ -4073,6 +4153,8 @@ class App(tk.Tk):
         self.last_output_path: Optional[str] = None
         self.run_thread: Optional[threading.Thread] = None
         self.run_process: Optional[subprocess.Popen] = None
+        self.post_process: Optional[subprocess.Popen] = None
+        self.post_process_stop_requested: bool = False
         self.monitor_job_id: Optional[str] = None
         self.monitor_offset: int = 0
         self.monitor_started_at: Optional[float] = None
@@ -4099,6 +4181,8 @@ class App(tk.Tk):
         self.path_var = tk.StringVar()
         self.program_var = tk.StringVar(value="ORCA")
         self.functional_var = tk.StringVar(value="B3LYP")
+        self.force_field_enabled_var = tk.BooleanVar(value=False)
+        self.force_field_var = tk.StringVar(value="Native-XTB2")
         self.basis_var = tk.StringVar(value="def2-SVP")
         self.dispersion_var = tk.StringVar(value="")
         self.solvent_var = tk.StringVar(value="")
@@ -4134,6 +4218,8 @@ class App(tk.Tk):
         self.frag_b_charge_var = tk.StringVar(value="0")
         self.frag_b_mult_var = tk.StringVar(value="1")
         self.fragment_a_summary_var = tk.StringVar(value="Not assigned")
+        self.fragment_a_constrain_var = tk.BooleanVar(value=False)
+        self.fragment_b_constrain_var = tk.BooleanVar(value=False)
         self.fragment_b_summary_var = tk.StringVar(value="Not assigned")
         self.fragment_a_formula_var = tk.StringVar(value="")
         self.fragment_b_formula_var = tk.StringVar(value="")
@@ -4152,6 +4238,8 @@ class App(tk.Tk):
         self.orca_path_var = tk.StringVar(value="")
         self.openbabel_path_var = tk.StringVar(value="")
         self.multiwfn_path_var = tk.StringVar(value="")
+        self.cgaspects_path_var = tk.StringVar(value="")
+        self.uspex_path_var = tk.StringVar(value="")
         self.auto_open_output_var = tk.BooleanVar(value=True)
         self.homo_lumo_script_var = tk.StringVar(value=str(DEFAULT_HOMO_LUMO_SCRIPT))
         self.esp_script_var = tk.StringVar(value=str(DEFAULT_ESP_SCRIPT))
@@ -4201,12 +4289,8 @@ class App(tk.Tk):
         )
         self._load_launcher_settings()
         self.auto_open_output_var.set(True)
-        self._use_latest_python_for_tools()
         self._refresh_engine_lists()
-        self.auto_locate_orca(silent=True)
-        self.auto_locate_multiwfn(silent=True)
-        if not Path(self.qtaim_script_var.get().strip()).is_file():
-            self.auto_locate_qtaim(silent=True)
+        self._auto_locate_launcher_defaults()
         self._report_runtime_environment()
         self.deiconify()
         self.protocol("WM_DELETE_WINDOW", self._on_builder_close)
@@ -4313,7 +4397,7 @@ class App(tk.Tk):
         self,
         parent,
         column: int,
-        icon_path: Path,
+        icon_path: Optional[Path],
         label: str,
         command,
         *,
@@ -4321,7 +4405,7 @@ class App(tk.Tk):
     ):
         box = ttk.Frame(parent, style="Header.TFrame")
         box.grid(row=0, column=column, rowspan=2, padx=(8, 0), sticky="ns")
-        icon = self._load_header_icon(icon_path, max_size=icon_max_size)
+        icon = self._load_header_icon(icon_path, max_size=icon_max_size) if icon_path else None
         def activate():
             command()
 
@@ -4392,6 +4476,7 @@ class App(tk.Tk):
             "QTAIM CP": "QTAIM Critical Points",
             "TD-DFT": "TD-DFT",
             "Crystal Habit": "Crystal Habit Builder",
+            "USPEX": "USPEX",
         }
         self.workspace_title_var.set(tool_titles.get(label, "ORCA Input Builder"))
         for name, widgets in self.workspace_action_widgets.items():
@@ -4447,7 +4532,7 @@ class App(tk.Tk):
                 thermo_row.grid()
             else:
                 thermo_row.grid_remove()
-        for action_name in ("TD-DFT", "Crystal Habit"):
+        for action_name in ("TD-DFT", "Crystal Habit", "USPEX"):
             advanced_action = self.workspace_action_widgets.get(action_name)
             if advanced_action is None:
                 continue
@@ -4491,6 +4576,7 @@ class App(tk.Tk):
             self.launch_crystal_habit,
             icon_max_size=88,
         )
+        self._add_header_image_action(header, 9, None, "USPEX", self.launch_uspex)
 
         self.workspace_host = ttk.Frame(self, style="Panel.TFrame")
         self.workspace_host.grid(row=1, column=0, sticky="nsew")
@@ -4562,14 +4648,14 @@ class App(tk.Tk):
         fbox.grid(row=0, column=0, sticky="ew", pady=(0, 7))
         fbox.columnconfigure(0, weight=1)
         fbox.columnconfigure(1, weight=0)
-        self.path_entry = ttk.Combobox(fbox, textvariable=self.path_var, values=self.recent_input_files, width=28)
+        self.path_entry = ttk.Combobox(fbox, textvariable=self.path_var, values=self.recent_input_files, width=22)
         keep_entry_end_visible(self.path_entry, self.path_var)
-        self.path_entry.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.path_entry.grid(row=0, column=0, sticky="ew")
         self.path_entry.bind("<Return>", self._on_input_path_entered)
         self.path_entry.bind("<FocusOut>", self._on_input_path_entered)
         self.path_entry.bind("<<ComboboxSelected>>", self._on_input_path_entered)
         ToolTip(self.path_entry, "Choose a structure file: .cif or .xyz. Existing ORCA .inp files can be loaded for preview.")
-        ttk.Button(fbox, text="Browse...", command=self.browse).grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Button(fbox, text="Browse...", command=self.browse).grid(row=0, column=1, sticky="w", padx=(6, 0))
         ttk.Button(fbox, text="Structure preview", command=self.launch_structure_viewer).grid(row=1, column=1, sticky="e", padx=(6, 0), pady=(6, 0))
 
         setup = ttk.LabelFrame(left, text="CALCULATION SETUP", padding=8)
@@ -4595,6 +4681,16 @@ class App(tk.Tk):
         ttk.Label(setup, text="Basis set").grid(row=1, column=2, sticky="w", padx=(14, 8), pady=(0, 4))
         self.basis_combo = FilteredCombo(setup, textvariable=self.basis_var, width=12)
         self.basis_combo.grid(row=1, column=3, sticky="w", pady=(0, 4))
+        force_field_toggle = ttk.Checkbutton(
+            setup, text="or Native xTB", variable=self.force_field_enabled_var
+        )
+        force_field_toggle.grid(row=1, column=4, sticky="w", padx=(10, 4))
+        force_field_combo = ttk.Combobox(
+            setup, textvariable=self.force_field_var,
+            values=("Native-XTB2", "Native-XTB1", "Native-spXTB1", "Native-spXTB2"),
+            state="readonly", width=15
+        )
+        force_field_combo.grid(row=1, column=5, sticky="w")
 
         ttk.Label(setup, text="Dispersion").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(4, 4))
         ttk.Combobox(setup, textvariable=self.dispersion_var, values=DISPERSION_OPTIONS, state="readonly", width=10).grid(row=2, column=1, sticky="w", pady=(4, 4))
@@ -4617,6 +4713,8 @@ class App(tk.Tk):
         ttk.Checkbutton(opts, text="Tight SCF", variable=self.tight_scf_var).grid(row=0, column=0, sticky="w")
         ttk.Checkbutton(opts, text="RIJCOSX", variable=self.ri_jcosx_var).grid(row=0, column=1, sticky="w")
         ttk.Checkbutton(opts, text="Print frontier MO data", variable=self.print_mos_var).grid(row=0, column=2, sticky="w")
+        method_note = ttk.Label(setup, wraplength=490, justify="left")
+        method_note.grid(row=6, column=0, columnspan=6, sticky="w")
 
         cbox = ttk.LabelFrame(left, text="CALCULATION TARGETS", padding=8)
         cbox.grid(row=2, column=0, sticky="ew", pady=(0, 7))
@@ -4624,28 +4722,31 @@ class App(tk.Tk):
         cbox.columnconfigure(1, weight=1)
         sp_row = ttk.Frame(cbox)
         sp_row.grid(row=0, column=0, sticky="w", pady=(0, 3))
-        ttk.Checkbutton(sp_row, text="Single-point energy", variable=self.job_sp_var).grid(row=0, column=0, sticky="w")
-        sp_info = InfoIcon(sp_row, "Single-point energy evaluates the current geometry without moving atoms. Use it for energies and properties on a fixed structure.")
+        ttk.Checkbutton(sp_row, text="Constrain all / SP", variable=self.job_sp_var).grid(row=0, column=0, sticky="w")
+        sp_info = InfoIcon(sp_row, "Run a single-point calculation at the current geometry. All atoms stay fixed and ORCA skips geometry optimization.")
         sp_info.grid(row=0, column=1, padx=(5, 0))
         ttk.Checkbutton(cbox, text="Geometry optimization", variable=self.job_opt_var).grid(row=0, column=1, sticky="w", padx=(12, 0), pady=(0, 3))
         freq_row = ttk.Frame(cbox)
         freq_row.grid(row=1, column=0, sticky="w", pady=(0, 3))
-        ttk.Checkbutton(freq_row, text="Frequencies / thermochemistry", variable=self.job_freq_var).grid(row=0, column=0, sticky="w")
+        freq_button = ttk.Checkbutton(freq_row, text="Frequencies / thermochemistry", variable=self.job_freq_var)
+        freq_button.grid(row=0, column=0, sticky="w")
         freq_info = InfoIcon(freq_row, "Frequency calculation is required for enthalpy and Gibbs energy. On a single-point geometry without optimization, thermodynamic results may be unreliable.")
         freq_info.grid(row=0, column=1, padx=(5, 0))
         esp_row = ttk.Frame(cbox)
         esp_row.grid(row=1, column=1, sticky="w", padx=(12, 0), pady=(0, 3))
-        ttk.Checkbutton(esp_row, text="ESP / MEP package", variable=self.job_esp_mep_var).grid(row=0, column=0, sticky="w")
-        esp_info = InfoIcon(esp_row, "ESP / MEP package = density retention and automatic ESP/MEP cube generation after a successful ORCA run. WFN/WFX generation is attempted after every successful ORCA run.")
+        esp_button = ttk.Checkbutton(esp_row, text="ESP / MEP package", variable=self.job_esp_mep_var)
+        esp_button.grid(row=0, column=0, sticky="w")
+        esp_info = InfoIcon(esp_row, "ESP / MEP package = density retention, WFN/WFX export through orca_2aim, and automatic ESP/MEP cube generation after a successful ORCA run. Leave this off when only energies are required.")
         esp_info.grid(row=0, column=1, padx=(5, 0))
-        ttk.Checkbutton(cbox, text="NMR", variable=self.job_nmr_var).grid(row=2, column=0, sticky="w", pady=(0, 3))
+        nmr_button = ttk.Checkbutton(cbox, text="NMR", variable=self.job_nmr_var)
+        nmr_button.grid(row=2, column=0, sticky="w", pady=(0, 3))
         self.tddft_setup_row = ttk.Frame(cbox)
         self.tddft_setup_row.grid(row=2, column=1, sticky="w", padx=(12, 0), pady=(0, 3))
-        ttk.Checkbutton(self.tddft_setup_row, text="TD-DFT / UV-Vis", variable=self.job_tddft_var).pack(anchor="w")
+        tddft_button = ttk.Checkbutton(self.tddft_setup_row, text="TD-DFT / UV-Vis", variable=self.job_tddft_var)
+        tddft_button.pack(anchor="w")
         ttk.Label(self.tddft_setup_row, textvariable=self.tddft_sync_status_var, style="Muted.TLabel").pack(anchor="w")
         self._set_builder_ui_level(self.builder_ui_level_var.get())
         ttk.Checkbutton(cbox, text="Constrain all atoms except hydrogens", variable=self.freeze_heavy_var).grid(row=3, column=0, sticky="w", pady=(3, 0))
-        ttk.Checkbutton(cbox, text="Constrain all atoms", variable=self.freeze_all_var).grid(row=3, column=1, sticky="w", padx=(12, 0), pady=(3, 0))
         self.interaction_toggle_button = ttk.Button(cbox, text="Intermolecular interactions", command=self._toggle_interaction_target)
         self.interaction_toggle_button.grid(row=4, column=0, sticky="ew", pady=(7, 0))
         self.interaction_toggle_state_label = tk.Label(
@@ -4674,6 +4775,26 @@ class App(tk.Tk):
         ttk.Entry(self.interaction_box, textvariable=self.fragment_a_summary_var, state="readonly").grid(row=2, column=1, columnspan=3, sticky="ew", pady=(7, 0))
         ttk.Label(self.interaction_box, text="Fragment B atoms").grid(row=3, column=0, sticky="w", pady=(4, 0))
         ttk.Entry(self.interaction_box, textvariable=self.fragment_b_summary_var, state="readonly").grid(row=3, column=1, columnspan=3, sticky="ew", pady=(4, 0))
+        rigid_a = ttk.Checkbutton(self.interaction_box, text="Rigid", variable=self.fragment_a_constrain_var)
+        rigid_b = ttk.Checkbutton(self.interaction_box, text="Rigid", variable=self.fragment_b_constrain_var)
+        rigid_a.grid(row=2, column=4, sticky="w")
+        rigid_b.grid(row=3, column=4, sticky="w")
+        rigid_note = ttk.Label(self.interaction_box, wraplength=380, justify="left")
+        rigid_note.grid(row=11, column=0, columnspan=5, sticky="w", pady=(4, 0))
+
+        def update_rigid_controls(*_args):
+            enabled = self._rigid_fragment_optimization_enabled()
+            for control in (rigid_a, rigid_b):
+                control.state(["!disabled" if enabled else "disabled"])
+            rigid_note.configure(text=(
+                "Rigid fragments keep their internal geometry and can translate and rotate."
+                if enabled else
+                "Select ORCA Geometry optimization to use Rigid. Constrain all / SP keeps all atoms fixed."
+            ))
+
+        for var in (self.program_var, self.job_interaction_var, self.job_opt_var, self.job_sp_var):
+            var.trace_add("write", update_rigid_controls)
+        update_rigid_controls()
         ttk.Label(self.interaction_box, text="Fragment A formula").grid(row=4, column=0, sticky="w", pady=(4, 0))
         ttk.Label(self.interaction_box, textvariable=self.fragment_a_formula_var).grid(row=4, column=1, sticky="w", pady=(4, 0))
         ttk.Label(self.interaction_box, text="Fragment B formula").grid(row=4, column=2, sticky="w", pady=(4, 0))
@@ -4700,17 +4821,101 @@ class App(tk.Tk):
         relax_info.grid(row=0, column=1, padx=(5, 0))
         self.interaction_thermo_row = ttk.Frame(self.interaction_box)
         self.interaction_thermo_row.grid(row=8, column=0, columnspan=4, sticky="w", pady=(2, 0))
-        ttk.Checkbutton(
+        thermo_button = ttk.Checkbutton(
             self.interaction_thermo_row,
             text="Delta H and G / thermodynamic frequencies (experimental)",
             variable=self.interaction_thermo_var,
             command=self._confirm_interaction_thermochemistry,
-        ).grid(row=0, column=0, sticky="w")
+        )
+        thermo_button.grid(row=0, column=0, sticky="w")
         thermo_info = InfoIcon(self.interaction_thermo_row, "Experimental: creates separate optimized dimer and monomer frequency jobs for Delta H and G. The current implementation is synchronous and may be slow or unresponsive. Validate all results independently.")
         thermo_info.grid(row=0, column=1, padx=(5, 0))
         self._set_builder_ui_level(self.builder_ui_level_var.get())
         ttk.Button(self.interaction_box, text="Generate interaction job folders", command=self.generate_interaction_jobs).grid(row=9, column=0, columnspan=4, sticky="ew", pady=(7, 0))
         ttk.Label(self.interaction_box, textvariable=self.fragment_status_var, wraplength=380, justify="left").grid(row=10, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+        method_settings = [
+            (self.basis_combo, self.basis_var, "", "xTB uses a built-in basis for its parametrized method."),
+            (setup.grid_slaves(row=2, column=1)[0], self.dispersion_var, "", "xTB uses its own parametrized dispersion treatment."),
+            (setup.grid_slaves(row=3, column=3)[0], self.grid_var, "", "The DFT integration grid does not apply to xTB."),
+            *[
+                (opts.grid_slaves(row=0, column=column)[0], variable, False, reason)
+                for column, variable, reason in (
+                    (0, self.tight_scf_var, "The Builder omits its standard Tight SCF preset from xTB inputs."),
+                    (1, self.ri_jcosx_var, "RIJCOSX is a Hartree–Fock exchange approximation and is not used by xTB."),
+                    (2, self.print_mos_var, "The Builder's frontier MO printing option is disabled for xTB inputs."),
+                )
+            ],
+        ]
+        job_settings = [
+            (freq_button, self.job_freq_var, "The Builder does not generate xTB frequency or thermochemistry jobs."),
+            (esp_button, self.job_esp_mep_var, "The Builder does not generate its automatic density and ESP cube package for xTB."),
+            (nmr_button, self.job_nmr_var, "The Builder does not generate xTB NMR jobs."),
+            (tddft_button, self.job_tddft_var, "TD-DFT needs a compatible DFT functional and basis set."),
+            (thermo_button, self.interaction_thermo_var, "Dimer thermochemistry requires frequency calculations, which the Builder disables for xTB."),
+        ]
+        saved_method_settings = None
+        updating_method_controls = False
+
+        def blocked_control(widget, reason):
+            if widget.instate(["disabled"]) and self._builder_xtb_active():
+                self._show_xtb_conflict(reason)
+                return "break"
+            return None
+
+        for widget, reason in [
+            (self.functional_combo, "Uncheck Native xTB to select a different functional."),
+            *((widget, reason) for widget, _, _, reason in method_settings),
+            *((widget, reason) for widget, _, reason in job_settings),
+        ]:
+            widget.bind(
+                "<ButtonPress-1>",
+                lambda _event, widget=widget, reason=reason: blocked_control(widget, reason),
+                add="+",
+            )
+
+        def update_method_controls(*_args):
+            nonlocal saved_method_settings, updating_method_controls
+            if updating_method_controls:
+                return
+            updating_method_controls = True
+            try:
+                orca = self.program_var.get() == "ORCA"
+                native = orca and self.force_field_enabled_var.get()
+                xtb = self._builder_xtb_active()
+                force_field_toggle.state(["!disabled" if orca else "disabled"])
+                force_field_combo.state(["!disabled" if native else "disabled"])
+                self.functional_combo.state(["disabled" if native else "!disabled"])
+                for widget, *_ in method_settings + job_settings:
+                    widget.state(["disabled" if xtb else "!disabled"])
+                if xtb:
+                    if saved_method_settings is None:
+                        saved_method_settings = [variable.get() for _, variable, _, _ in method_settings]
+                    for _, variable, off, _ in method_settings:
+                        if variable.get() != off:
+                            variable.set(off)
+                    for _, variable, _ in job_settings:
+                        if variable.get():
+                            variable.set(False)
+                elif saved_method_settings is not None:
+                    for (_, variable, _, _), value in zip(method_settings, saved_method_settings):
+                        variable.set(value)
+                    saved_method_settings = None
+                method_note.configure(text=(
+                    "xTB mode: single-point energies and geometry optimizations. "
+                    "Click an unavailable option for an explanation."
+                    if xtb else "Native xTB uses ORCA's built-in semiempirical methods."
+                ))
+            finally:
+                updating_method_controls = False
+
+        for variable in (
+            self.functional_var, self.program_var, self.force_field_enabled_var,
+            *(variable for _, variable, _, _ in method_settings),
+            *(variable for _, variable, _ in job_settings),
+        ):
+            variable.trace_add("write", update_method_controls)
+        update_method_controls()
 
         output_box = ttk.LabelFrame(right, text="INPUT PREVIEW / JOB MONITOR", padding=8)
         output_box.grid(row=0, column=0, sticky="nsew")
@@ -5003,10 +5208,18 @@ class App(tk.Tk):
         return False
 
     def activate_input_preview(self):
-        self._show_output_mode("preview")
-        if self._show_running_job_input_preview():
-            return
         try:
+            changed = self._reload_browser_project()
+            self._show_output_mode("preview")
+            source = Path(self.path_var.get().strip().strip('"'))
+            if source.suffix.lower() == ".out" and not self.get_preview_text().strip():
+                companion = source.with_suffix(".inp")
+                if companion.is_file() and self._show_loaded_engine_input(str(companion)):
+                    return
+            if changed and self._input_program_for_path(str(source)):
+                return
+            if not changed and self._show_running_job_input_preview():
+                return
             # "Show input" is a synchronization action: rebuild the visible
             # input from the current Builder controls instead of reloading a
             # stale on-disk .inp file.
@@ -5025,7 +5238,10 @@ class App(tk.Tk):
         path = self.path_var.get().strip().strip('"')
         current_signature = self._builder_settings_signature()
         preview_text = self.get_preview_text()
-        if path and self._input_program_for_path(path) is not None:
+        if path and (
+            self._input_program_for_path(path) is not None
+            or os.path.normcase(str(Path(path).resolve())) == os.path.normcase(self.structure_source_path)
+        ):
             loaded_signature = self.__dict__.get("loaded_input_builder_signature")
             if loaded_signature == current_signature and preview_text.strip():
                 self._show_output_mode("preview")
@@ -5045,12 +5261,14 @@ class App(tk.Tk):
         """Regenerate the input shortly after any Builder-owned setting changes."""
         builder_vars = (
             self.program_var, self.functional_var, self.basis_var,
+            self.force_field_enabled_var, self.force_field_var,
             self.dispersion_var, self.solvent_var, self.charge_var,
             self.mult_var, self.grid_var, self.nroots_var,
             self.job_sp_var, self.job_opt_var, self.job_freq_var,
             self.job_esp_mep_var, self.job_nmr_var, self.job_tddft_var,
             self.job_interaction_var, self.freeze_heavy_var,
             self.freeze_all_var, self.interaction_relax_var,
+            self.fragment_a_constrain_var, self.fragment_b_constrain_var,
             self.interaction_thermo_var, self.tight_scf_var,
             self.ri_jcosx_var, self.print_mos_var,
         )
@@ -5073,6 +5291,8 @@ class App(tk.Tk):
         path = self.path_var.get().strip().strip('"')
         if not path or not os.path.isfile(path):
             return
+        if os.path.normcase(str(Path(path).resolve())) != os.path.normcase(self.structure_source_path):
+            return
         if self.run_process is not None and self.run_process.poll() is None:
             return
         try:
@@ -5082,7 +5302,27 @@ class App(tk.Tk):
             # The next valid edit or explicit Show input action will retry.
             return
 
+    def _builder_xtb_active(self) -> bool:
+        native = getattr(self, "force_field_enabled_var", None)
+        return self.program_var.get() == "ORCA" and (
+            (native is not None and native.get()) or is_orca_xtb(self.functional_var.get())
+        )
+
+    def _show_xtb_conflict(self, reason: str) -> None:
+        messagebox.showwarning("Unavailable with xTB", reason, parent=self)
+
+    def _require_tddft_method(self) -> None:
+        if self._builder_xtb_active():
+            raise ValueError(
+                "TD-DFT is unavailable for xTB in the Builder. "
+                "Switch off Native xTB and choose a compatible DFT functional and basis set."
+            )
+
     def _on_tddft_toggle(self):
+        if self.job_tddft_var.get() and self._builder_xtb_active():
+            self.job_tddft_var.set(False)
+            self._show_xtb_conflict("TD-DFT needs a compatible DFT functional and basis set.")
+            return
         self._sync_job_target_flags("tddft")
         enabled = bool(self.job_tddft_var.get())
         if enabled:
@@ -5123,6 +5363,7 @@ class App(tk.Tk):
         return module
 
     def open_tddft_module(self):
+        self._require_tddft_method()
         if self.tddft_window is not None and self.tddft_window.winfo_exists():
             self.tddft_window.set_builder_enabled(bool(self.job_tddft_var.get()), bool(self.current_tddft_block))
             self.tddft_window.set_builder_context(self.get_tddft_global_context())
@@ -5191,6 +5432,7 @@ class App(tk.Tk):
             "homo_lumo": "HOMO LUMO", "esp": "ESP map", "nci": "NCI plot",
             "qtaim": "QTAIM CP", "tddft": "TD-DFT", "torsion": "TD-DFT",
             "crystal_habit": "Crystal Habit",
+            "uspex": "USPEX",
         }
         self._activate_workspace_action(action_labels.get(key, title))
 
@@ -5375,6 +5617,7 @@ class App(tk.Tk):
         }
 
     def run_strict_tddft_workflow(self, project_dir: str, options: Dict):
+        self._require_tddft_method()
         if self.program_var.get() != "ORCA":
             raise ValueError("The complete TD-DFT workflow requires Program = ORCA.")
         if self.run_process and self.run_process.poll() is None:
@@ -5490,6 +5733,7 @@ class App(tk.Tk):
         }
 
     def run_tddft_emission_sequence(self, sequence_dir: str):
+        self._require_tddft_method()
         if self.program_var.get() != "ORCA":
             raise ValueError("Emission automation is available only when Program = ORCA.")
         if self.run_process and self.run_process.poll() is None:
@@ -5542,6 +5786,7 @@ class App(tk.Tk):
         self.deiconify(); self.lift(); self.focus_force()
 
     def apply_tddft_from_module(self, block: str, settings: Dict) -> None:
+        self._require_tddft_method()
         if not self.job_tddft_var.get():
             raise ValueError("TD-DFT is disabled in ORCA Input Builder.")
         old_block = self.current_tddft_block
@@ -5662,6 +5907,10 @@ class App(tk.Tk):
         """Require explicit acknowledgement when the user enables this experimental path."""
         if not self.interaction_thermo_var.get():
             return
+        if self._builder_xtb_active():
+            self.interaction_thermo_var.set(False)
+            self._show_xtb_conflict("Dimer thermochemistry needs frequency jobs, which the Builder disables for xTB.")
+            return
         confirmed = messagebox.askyesno(
             "Experimental thermochemistry — are you sure?",
             "This is an experimental feature and may result in very long calculations, "
@@ -5686,7 +5935,7 @@ class App(tk.Tk):
                 self.interaction_toggle_state_label.configure(text="OFF", fg="#b91c1c")
         if self.job_interaction_var.get():
             self.interaction_box.grid()
-            if not self.dispersion_var.get().strip():
+            if not self._builder_xtb_active() and not self.dispersion_var.get().strip():
                 self.dispersion_var.set("D4")
             if self.interaction_relax_var.get() and self.interaction_thermo_var.get():
                 self.fragment_status_var.set("Relaxation/binding mode will create separate optimized dimer and monomer follow-up jobs with thermodynamic frequencies; the main job stays as selected.")
@@ -5729,7 +5978,7 @@ class App(tk.Tk):
             self.basis_combo.set_values(ORCA_BASIS)
             if self.basis_var.get() not in ORCA_BASIS:
                 self.basis_var.set("def2-SVP")
-            if self.functional_var.get() not in ORCA_FUNCTIONALS:
+            if self.functional_var.get() in GAUSSIAN_FUNCTIONALS and self.functional_var.get() not in ORCA_FUNCTIONALS:
                 self.functional_var.set("B3LYP")
             self.grid_var.set("DefGrid2")
         else:
@@ -6092,6 +6341,8 @@ class App(tk.Tk):
                 self._sync_charge_multiplicity_from_orca_input(self.current_input_path)
             if source_changed:
                 self._reset_interaction_fragments_for_new_structure()
+                if self.run_process is None:
+                    self.clear_monitor()
             self.last_output_path = (
                 p if result.source_format == "ORCA output"
                 else associated_output_path(self.current_input_path or "") or None
@@ -6169,6 +6420,23 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Import error", str(exc))
 
+    def _reload_browser_project(self) -> bool:
+        selected = self.path_var.get().strip().strip('"')
+        if not selected:
+            return False
+        source = Path(selected)
+        if not source.is_file():
+            raise ValueError(f"Selected project file was not found: {source}")
+        if os.path.normcase(str(source.resolve())) == os.path.normcase(self.structure_source_path):
+            return False
+        if self.run_process is not None and self.run_process.poll() is None:
+            raise ValueError("Wait for the running ORCA job to finish before switching projects.")
+        self._on_input_path_entered()
+        if os.path.normcase(str(source.resolve())) != os.path.normcase(self.structure_source_path):
+            raise ValueError(f"Could not load the selected project: {source}")
+        self.clear_monitor()
+        return True
+
     def _remember_input_file(self, path: str):
         clean = str(path or "").strip().strip('"')
         if not clean:
@@ -6238,6 +6506,8 @@ class App(tk.Tk):
             self.orca_path_var.set(p)
 
     def auto_locate_orca(self, silent: bool = False):
+        if silent and self.orca_path_var.get().strip():
+            return
         candidates, rejected = find_orca_candidates_with_rejections()
         if candidates:
             self.orca_path_var.set(candidates[0])
@@ -6363,10 +6633,39 @@ class App(tk.Tk):
 
     def _auto_locate_launcher_defaults(self):
         self.auto_locate_orca(silent=True)
-        self.auto_locate_qtaim(silent=True)
+        if not Path(self.qtaim_script_var.get().strip()).is_file():
+            self.auto_locate_qtaim(silent=True)
         self.auto_locate_openbabel(silent=True)
         self.auto_locate_multiwfn(silent=True)
+        self._auto_locate_crystal_programs()
+        for var, default in (
+            (self.homo_lumo_script_var, DEFAULT_HOMO_LUMO_SCRIPT),
+            (self.esp_script_var, DEFAULT_ESP_SCRIPT),
+            (self.nci_script_var, DEFAULT_NCI_SCRIPT),
+        ):
+            if default.is_file() and not Path(var.get().strip()).is_file():
+                var.set(str(default))
         self._use_latest_python_for_tools()
+
+    def _auto_locate_crystal_programs(self):
+        from uspex.uspex_gui import locate_uspex
+
+        if uspex := locate_uspex(self.uspex_path_var.get()):
+            self.uspex_path_var.set(uspex)
+        saved = self.cgaspects_path_var.get().strip().strip('"')
+        if saved and Path(saved).is_file():
+            return
+        candidates = [shutil.which("CGAspects.exe" if os.name == "nt" else "cgaspects")]
+        if os.name == "nt":
+            for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+                root = os.environ.get(name)
+                if root:
+                    candidates.extend(
+                        str(Path(root) / prefix / "CGAspects" / "CGAspects.exe")
+                        for prefix in ("CrystoGen", "Programs/CrystoGen")
+                    )
+        if cgaspects := next((value for value in candidates if value and Path(value).is_file()), None):
+            self.cgaspects_path_var.set(cgaspects)
 
     def _load_launcher_settings(self):
         try:
@@ -6380,6 +6679,9 @@ class App(tk.Tk):
             if not settings_path.is_file():
                 return
             data = json.loads(settings_path.read_text(encoding="utf-8"))
+            saved_orca = str(data.get("orca_executable") or "").strip().strip('"')
+            if saved_orca and Path(saved_orca).is_file():
+                self.orca_path_var.set(saved_orca)
             self.homo_lumo_script_var.set(str(resolve_app_path(data.get("homo_lumo_script"), DEFAULT_HOMO_LUMO_SCRIPT)))
             self.esp_script_var.set(str(resolve_app_path(data.get("esp_script"), DEFAULT_ESP_SCRIPT)))
             nci_script = resolve_app_path(data.get("nci_script"), DEFAULT_NCI_SCRIPT)
@@ -6398,6 +6700,8 @@ class App(tk.Tk):
             multiwfn_path = str(data.get("multiwfn_path") or data.get("multiwfn_executable") or data.get("Multiwfnpath") or "").strip()
             if multiwfn_path:
                 self.multiwfn_path_var.set(multiwfn_path)
+            self.cgaspects_path_var.set(str(data.get("cgaspects_executable") or "").strip())
+            self.uspex_path_var.set(str(data.get("uspex_executable") or "").strip())
             active_python = active_python_command()
             self.launch_python_var.set(active_python)
             self.esp_python_var.set(active_python)
@@ -6436,7 +6740,10 @@ class App(tk.Tk):
             "nci_script": app_relative_path(self.nci_script_var.get().strip()),
             "qtaim_script": app_relative_path(self.qtaim_script_var.get().strip()),
             "openbabel_executable": self.openbabel_path_var.get().strip(),
+            "orca_executable": self.orca_path_var.get().strip().strip('"'),
             "multiwfn_path": self.multiwfn_path_var.get().strip(),
+            "cgaspects_executable": self.cgaspects_path_var.get().strip().strip('"'),
+            "uspex_executable": self.uspex_path_var.get().strip().strip('"'),
             "python_executable": active_python_command(),
             "esp_python_command": active_python_command(),
             "nci_python_command": active_python_command(),
@@ -6459,7 +6766,7 @@ class App(tk.Tk):
 
     def _browse_executable_into(self, var: tk.StringVar):
         path = filedialog.askopenfilename(
-            title="Select Python executable",
+            title="Select executable",
             filetypes=executable_filetypes()
         )
         if path:
@@ -6607,6 +6914,8 @@ class App(tk.Tk):
             ("ORCA executable:", self.orca_path_var, self.browse_orca),
             ("Open Babel executable:", self.openbabel_path_var, self.browse_openbabel),
             ("Multiwfn executable:", self.multiwfn_path_var, self._browse_executable_into),
+            ("CGAspects executable:", self.cgaspects_path_var, self._browse_executable_into),
+            ("USPEX executable:", self.uspex_path_var, self._browse_executable_into),
             ("HOMO-LUMO script:", self.homo_lumo_script_var, self._browse_script_into),
             ("ESP script:", self.esp_script_var, self._browse_script_into),
             ("NCI plotter script:", self.nci_script_var, self._browse_script_into),
@@ -6655,6 +6964,7 @@ class App(tk.Tk):
 
         ttk.Button(buttons, text="Save", command=save_and_close).grid(row=0, column=0, padx=(0, 6))
         ttk.Button(buttons, text="Cancel", command=win.destroy).grid(row=0, column=1)
+        ttk.Button(buttons, text="Auto-search", command=self._auto_locate_launcher_defaults).grid(row=0, column=2, padx=(6, 0))
         settings_width = self._screen_width_fraction(0.44, 560)
         settings_min_width = self._screen_width_fraction(0.36, 500)
         self._prepare_dialog_window(win, settings_width, 520, settings_min_width, 420)
@@ -6731,8 +7041,13 @@ class App(tk.Tk):
         linkedin_icon.grid(row=0, column=1, padx=(10, 0))
         linkedin_icon.bind("<Button-1>", lambda _e: open_path_in_system(LINKEDIN_URL))
 
+        orca_download_url = "https://orcaforum.kofo.mpg.de/filebase/"
+        orca_link = ttk.Label(box, text="ORCA downloads", foreground="#1d4ed8", cursor="hand2")
+        orca_link.grid(row=12, column=1, sticky="w", pady=(8, 0))
+        orca_link.bind("<Button-1>", lambda _e: open_path_in_system(orca_download_url))
+
         buttons = ttk.Frame(box)
-        buttons.grid(row=12, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        buttons.grid(row=13, column=0, columnspan=2, sticky="e", pady=(14, 0))
         ttk.Button(buttons, text="Update", command=lambda: start_application_update(self)).grid(row=0, column=0, padx=(0, 8))
         ttk.Button(buttons, text="Close", command=win.destroy).grid(row=0, column=1)
 
@@ -6837,7 +7152,10 @@ class App(tk.Tk):
                 candidates.append((0, Path(self.last_output_path)))
             selected_text = self.path_var.get().strip()
             if selected_text:
-                candidates.extend(self._output_candidates_for_source(Path(selected_text)))
+                source = Path(selected_text.strip('"'))
+                candidates.extend(self._output_candidates_for_source(source))
+                if source.suffix.lower() in {".cif", ".xyz"} and not candidates:
+                    candidates.extend(self._output_candidates_for_source(Path(self.suggest_input_save_path())))
         try:
             return self._best_output_path(candidates)
         except ValueError:
@@ -7080,6 +7398,7 @@ class App(tk.Tk):
                 "nci": "Noncovalent Interactions",
                 "qtaim": "QTAIM Critical Points",
                 "crystal_habit": "Crystal Habit Builder",
+                "uspex": "USPEX",
             }
             page = ttk.Frame(self.workspace_host, style="Panel.TFrame")
             self.page_controller.register(key, titles[key], page)
@@ -7113,6 +7432,9 @@ class App(tk.Tk):
             messagebox.showerror("HOMO-LUMO launcher", str(exc), parent=self)
 
     def launch_td_dft(self):
+        if self._builder_xtb_active():
+            self._show_xtb_conflict("Switch off Native xTB and choose a compatible DFT functional and basis set to open TD-DFT.")
+            return
         try:
             if not self.job_tddft_var.get():
                 self.job_tddft_var.set(True)
@@ -7133,7 +7455,13 @@ class App(tk.Tk):
             panel = self.embedded_tool_controllers.get("crystal_habit")
             if panel is None or not panel.winfo_exists():
                 module = self._load_embedded_tool_module("crystal_habit", str(DEFAULT_CRYSTAL_HABIT_SCRIPT))
-                panel = module.CrystalHabitApp(page, embedded=True, initial_cif=cif_path)
+                panel = module.CrystalHabitApp(
+                    page,
+                    embedded=True,
+                    initial_cif=cif_path,
+                    cgaspects_var=self.cgaspects_path_var,
+                    save_program_settings=self._save_launcher_settings,
+                )
                 panel.pack(fill="both", expand=True)
                 self.embedded_tool_controllers["crystal_habit"] = panel
                 self._restore_workspace_state()
@@ -7142,6 +7470,27 @@ class App(tk.Tk):
             self._show_embedded_workspace("crystal_habit", "Crystal Habit Builder")
         except Exception as exc:
             messagebox.showerror("Crystal Habit launcher", str(exc), parent=self)
+
+    def _uspex_builder_geometry(self):
+        path = self.structure_source_path or self.path_var.get().strip()
+        if not path or Path(path).suffix.lower() in {".xyz", ".cif"}:
+            return path, ""
+        structure = self.parse_current_structure()
+        return path, xyz_text_from_atoms(structure.atoms, Path(path).stem)
+
+    def launch_uspex(self):
+        try:
+            page = self._embedded_tool_page("uspex")
+            panel = self.embedded_tool_controllers.get("uspex")
+            if panel is None or not panel.winfo_exists():
+                module = self._load_embedded_tool_module("uspex", str(DEFAULT_USPEX_SCRIPT))
+                panel = module.UspexPanel(page, self.uspex_path_var, self._uspex_builder_geometry)
+                panel.pack(fill="both", expand=True)
+                self.embedded_tool_controllers["uspex"] = panel
+            panel.use_builder_source(quiet=True)
+            self._show_embedded_workspace("uspex", "USPEX")
+        except Exception as exc:
+            messagebox.showerror("USPEX launcher", str(exc), parent=self)
 
     def launch_esp(self):
         try:
@@ -7290,13 +7639,34 @@ class App(tk.Tk):
         self.structure = input_structure
         return input_structure, None
 
+    def _rigid_fragment_optimization_enabled(self) -> bool:
+        return (
+            self.program_var.get() == "ORCA"
+            and self.job_interaction_var.get()
+            and self.job_opt_var.get()
+            and not self.job_sp_var.get()
+        )
+
     def collect(self):
+        rigid = []
+        groups = []
+        if self._rigid_fragment_optimization_enabled() and hasattr(self, "fragment_a_constrain_var"):
+            for number, label in enumerate(("a", "b"), 1):
+                indices = getattr(self, f"fragment_{label}_indices")
+                groups.append(list(indices))
+                if getattr(self, f"fragment_{label}_constrain_var").get():
+                    rigid.append(number)
         freeze_heavy = bool(self.freeze_heavy_var.get())
         freeze_all = bool(self.freeze_all_var.get())
         constrained_opt = freeze_heavy or freeze_all
         return {
             "program": self.program_var.get(),
-            "functional": self.functional_var.get().strip(),
+            "functional": (
+                self.force_field_var.get()
+                if self.program_var.get() == "ORCA"
+                and hasattr(self, "force_field_enabled_var") and self.force_field_enabled_var.get()
+                else self.functional_var.get().strip()
+            ),
             "basis": self.basis_var.get().strip(),
             "dispersion": self.dispersion_var.get().strip(),
             "charge": int(self.charge_var.get()),
@@ -7320,6 +7690,8 @@ class App(tk.Tk):
             "job_interaction": bool(self.job_interaction_var.get()),
             "interaction_relaxation": bool(self.interaction_relax_var.get()),
             "interaction_thermo": bool(self.interaction_thermo_var.get()),
+            "rigid_fragments": rigid,
+            "rigid_fragment_groups": groups,
             "freeze_heavy": freeze_heavy,
             "freeze_all": freeze_all,
             "solvent_text": self.solvent_var.get().strip(),
@@ -7341,6 +7713,10 @@ class App(tk.Tk):
 
     def _reset_interaction_fragments_for_new_structure(self) -> None:
         """Discard fragment state that belongs to the previously loaded molecule."""
+        for name in ("fragment_a_constrain_var", "fragment_b_constrain_var"):
+            checkbox = getattr(self, name, None)
+            if checkbox is not None and checkbox.get():
+                checkbox.set(False)
         self.fragment_a_indices = []
         self.fragment_b_indices = []
         self.current_connectivity_bonds = []
@@ -7643,15 +8019,22 @@ class App(tk.Tk):
             specs.append({"name": "dimer", "text": self._build_orca_input_for_structure(data, dimer_structure, int(data["charge"]), int(data["multiplicity"]), solvent)})
         specs.append({"name": "monomer_A", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_a_indices), a_charge, a_mult, solvent)})
         specs.append({"name": "monomer_B", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_b_indices), b_charge, b_mult, solvent)})
-        if include_cp:
+        if include_cp and not is_orca_xtb(data["functional"]):
             a_cp_structure = subset_structure(structure, all_indices, ghost_indices=self.fragment_b_indices)
             b_cp_structure = subset_structure(structure, all_indices, ghost_indices=self.fragment_a_indices)
             specs.append({"name": "A_in_AB_basis", "text": self._build_orca_input_for_structure(data, a_cp_structure, a_charge, a_mult, solvent)})
             specs.append({"name": "B_in_AB_basis", "text": self._build_orca_input_for_structure(data, b_cp_structure, b_charge, b_mult, solvent)})
         if include_relax:
             specs.append({"name": "dimer_relaxed", "text": self._build_orca_relaxed_dimer_input(data, subset_structure(structure, all_indices), int(data["charge"]), int(data["multiplicity"]), solvent, do_freq=include_thermo)})
-            specs.append({"name": "monomer_A_relaxed", "text": self._build_orca_relaxed_fragment_input(data, subset_structure(structure, self.fragment_a_indices), a_charge, a_mult, solvent, do_freq=include_thermo)})
-            specs.append({"name": "monomer_B_relaxed", "text": self._build_orca_relaxed_fragment_input(data, subset_structure(structure, self.fragment_b_indices), b_charge, b_mult, solvent, do_freq=include_thermo)})
+            frozen = set(data.get("fragment_frozen_indices", ()))
+            for name, indices, charge, mult in (
+                ("monomer_A_relaxed", self.fragment_a_indices, a_charge, a_mult),
+                ("monomer_B_relaxed", self.fragment_b_indices, b_charge, b_mult),
+            ):
+                local = dict(data, rigid_fragments=[], fragment_frozen_indices=[i for i, index in enumerate(indices) if index in frozen])
+                specs.append({"name": name, "text": self._build_orca_relaxed_fragment_input(
+                    local, subset_structure(structure, indices), charge, mult, solvent, do_freq=include_thermo
+                )})
         return specs
 
     def _parse_orca_energy_terms(self, out_path: str) -> Dict[str, Optional[float]]:
@@ -7745,12 +8128,16 @@ class App(tk.Tk):
         tokens = simple[1:].split() if simple.startswith("!") else []
         upper_tokens = {token.upper() for token in tokens}
         functional_lookup = {item.upper(): item for item in ORCA_FUNCTIONALS}
+        xtb_lookup = {item.upper(): item for item in ORCA_XTB_METHODS}
         basis_lookup = {item.upper(): item for item in ORCA_BASIS}
 
         for token in tokens:
             upper = token.upper()
-            if not data["functional"] and upper in functional_lookup:
-                data["functional"] = functional_lookup[upper]
+            if not data["functional"]:
+                if upper in xtb_lookup:
+                    data["functional"] = xtb_lookup[upper]
+                elif upper in functional_lookup:
+                    data["functional"] = functional_lookup[upper]
             if not data["basis"] and upper in basis_lookup:
                 data["basis"] = basis_lookup[upper]
 
@@ -8172,6 +8559,8 @@ class App(tk.Tk):
         out_file = Path(out_path)
         txt_path = self._project_summary_path(out_path)
         lines = self._calculation_summary_lines(calc_summary)
+        if interaction_summary is None:
+            interaction_summary = self._recover_interaction_summary(out_path)
         if interaction_summary is not None:
             lines.extend(["", ""] + self._interaction_summary_lines(interaction_summary))
         elif interaction_error:
@@ -8206,10 +8595,11 @@ class App(tk.Tk):
                 pass
 
         try:
-            candidates.extend(
-                (3, path) for path in bounded_find_files(source_dir, pattern_suffix="_summary.txt")
-                if path.is_file()
-            )
+            if source.is_dir():
+                candidates.extend(
+                    (3, path) for path in bounded_find_files(source_dir, pattern_suffix="_summary.txt")
+                    if path.is_file()
+                )
         except Exception:
             pass
         return candidates
@@ -8241,7 +8631,11 @@ class App(tk.Tk):
             candidates.extend(self._summary_candidates_for_source(Path(self.current_input_path)))
         selected_text = self.path_var.get().strip().strip('"')
         if selected_text:
-            candidates.extend(self._summary_candidates_for_source(Path(selected_text)))
+            source = Path(selected_text)
+            candidates.extend(self._summary_candidates_for_source(source))
+            if source.suffix.lower() in {".cif", ".xyz"}:
+                generated_input = Path(self.suggest_input_save_path())
+                candidates.extend(self._summary_candidates_for_source(generated_input))
         return self._best_summary_path(candidates)
 
     def _project_summary_search_hint(self) -> str:
@@ -8260,6 +8654,34 @@ class App(tk.Tk):
         out_file = Path(dimer_out_path)
         return out_file.parent / f"{out_file.stem}_interaction_jobs"
 
+    def _recover_interaction_summary(self, dimer_out_path: str) -> Optional[Dict[str, object]]:
+        """Rebuild interaction results from completed subjobs beside an ORCA output."""
+        root = self._interaction_root_for_output(dimer_out_path)
+        if not root.is_dir():
+            return None
+        results: Dict[str, Dict[str, Optional[float]]] = {
+            "dimer": {"output": dimer_out_path, **self._parse_orca_energy_terms(dimer_out_path)}
+        }
+        failed_jobs: List[Dict[str, str]] = []
+        for name in ("monomer_A", "monomer_B", "A_in_AB_basis", "B_in_AB_basis"):
+            job_dir = root / name
+            outputs = sorted(job_dir.glob("*.out")) if job_dir.is_dir() else []
+            if not outputs:
+                results[name] = {"output": None, "electronic": None, "enthalpy": None, "gibbs": None}
+                failed_jobs.append({"name": name, "error": "completed ORCA output is missing"})
+                continue
+            output = outputs[-1]
+            try:
+                terms = self._parse_orca_energy_terms(str(output))
+            except Exception as exc:
+                terms = {"electronic": None, "enthalpy": None, "gibbs": None}
+                failed_jobs.append({"name": name, "error": str(exc)})
+            results[name] = {"output": str(output), **terms}
+        return self._compute_interaction_summary(
+            results, dimer_out_path, dimer_out_path, False, True, False,
+            failed_jobs=failed_jobs,
+        )
+
     def _run_orca_subjob(self, inp_path: Path, orca_path: str) -> str:
         ok, reason = validate_orca_qm_executable(orca_path)
         if not ok:
@@ -8268,7 +8690,7 @@ class App(tk.Tk):
         self._set_monitor_stage(f"Interaction: {inp_path.stem}")
         self.append_monitor(f"\n=== Running interaction job: {inp_path.stem} ===\nInput: {inp_path}\nOutput: {out_path}\n")
         with open(out_path, "w", encoding="utf-8", errors="replace") as fout:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 [orca_path, inp_path.name],
                 cwd=str(inp_path.parent),
                 env=subprocess_env_with_executable_dir(orca_path),
@@ -8276,6 +8698,35 @@ class App(tk.Tk):
                 stderr=subprocess.STDOUT,
                 shell=False,
             )
+            monitor_offset = 0
+            last_cycle = ""
+            while proc.poll() is None:
+                fout.flush()
+                try:
+                    with open(out_path, "r", encoding="utf-8", errors="replace") as stream:
+                        stream.seek(monitor_offset)
+                        chunk = stream.read()
+                        monitor_offset = stream.tell()
+                    if chunk:
+                        self.append_monitor(chunk)
+                        cycles = re.findall(r"^\s*(\d+)\s+-?\d+\.\d+", chunk, re.MULTILINE)
+                        if cycles and cycles[-1] != last_cycle:
+                            last_cycle = cycles[-1]
+                            self._set_monitor_stage(f"Interaction: {inp_path.stem} — SCF cycle {last_cycle}")
+                    self._pulse_monitor_activity()
+                    self.update()
+                except tk.TclError:
+                    pass
+                time.sleep(0.20)
+            fout.flush()
+        try:
+            with open(out_path, "r", encoding="utf-8", errors="replace") as stream:
+                stream.seek(monitor_offset)
+                final_chunk = stream.read()
+            if final_chunk:
+                self.append_monitor(final_chunk)
+        except tk.TclError:
+            pass
         with open(out_path, "r", encoding="utf-8", errors="replace") as f:
             chunk = f.read()
         if chunk:
@@ -8476,22 +8927,29 @@ class App(tk.Tk):
             job_dir = root / spec["name"]
             job_dir.mkdir(exist_ok=True)
             inp_path = job_dir / f"{spec['name']}.inp"
+            same_input = inp_path.is_file() and inp_path.read_text(encoding="utf-8") == spec["text"]
             inp_path.write_text(spec["text"], encoding="utf-8")
             try:
-                out_path = self._run_orca_subjob(inp_path, orca_path)
+                existing_out = inp_path.with_suffix(".out")
+                output_ok, _output_reason = validate_orca_output_file(str(existing_out)) if same_input and existing_out.is_file() else (False, "missing or changed input")
+                if output_ok:
+                    out_path = str(existing_out)
+                    self.append_monitor(f"Reusing completed interaction job: {spec['name']}\nOutput: {out_path}\n")
+                else:
+                    out_path = self._run_orca_subjob(inp_path, orca_path)
                 results[spec["name"]] = {"output": out_path, **self._parse_orca_energy_terms(out_path)}
             except Exception as exc:
                 failed_jobs.append({"name": spec["name"], "error": str(exc)})
                 results[spec["name"]] = {"output": None, "electronic": None, "enthalpy": None, "gibbs": None}
                 self.append_monitor(f"Interaction subjob failed: {spec['name']} - {exc}\n")
-            self._set_monitor_progress(87.0 + 8.0 * spec_index / total_specs)
+            self.monitor_progress_label.configure(text=f"Interaction subjobs processed: {spec_index}/{total_specs}")
 
         summary = self._compute_interaction_summary(
             results,
             dimer_out_path,
             dimer_out_path,
             bool(context.get("interaction_relax")),
-            True,
+            not is_orca_xtb(data["functional"]),
             bool(context.get("dimer_optimized")),
             failed_jobs=failed_jobs,
         )
@@ -8712,8 +9170,8 @@ class App(tk.Tk):
         except Exception as exc:
             self._fail_preview(exc)
 
-    def suggest_input_save_path(self) -> str:
-        src = self.path_var.get().strip()
+    def suggest_input_save_path(self, input_text: str = "") -> str:
+        src = self.path_var.get().strip().strip('"')
         src_path = Path(src) if src else Path.cwd() / "job.xyz"
         base = src_path.stem if src else "job"
 
@@ -8721,6 +9179,28 @@ class App(tk.Tk):
         functional = data.get("functional", "").strip().replace(" ", "")
         basis = data.get("basis", "").strip().replace(" ", "")
         solvent_text = data.get("solvent_text", "").strip()
+        orca = self.program_var.get() == "ORCA"
+        keywords = [
+            token for line in input_text.splitlines()
+            if line.lstrip().startswith("!")
+            for token in line.lstrip()[1:].split("#", 1)[0].split()
+        ] if orca else []
+        xtb_pattern = r"(?:XTB(?:[012]|FF)?|GFN(?:[012]?-XTB|-FF)|Native-(?:sp)?(?:XTB[12]?|GFN[12]?-XTB))"
+
+        def xtb_keyword(token: str) -> bool:
+            return re.fullmatch(xtb_pattern, token, re.IGNORECASE) is not None
+
+        if keywords:
+            methods = {name.casefold() for name in ORCA_FUNCTIONALS}
+            bases = {name.casefold() for name in ORCA_BASIS}
+            functional = next((token for token in keywords if xtb_keyword(token)), "")
+            if not functional:
+                functional = next((token for token in keywords if token.casefold() in methods), "")
+            basis = next((token for token in keywords if token.casefold() in bases), "")
+            solvent_match = re.search(r'(?im)^\s*SMDSolvent\s+"?([^"\r\n]+)', input_text)
+            solvent_text = solvent_match[1].strip() if solvent_match else ""
+        if orca and any(xtb_keyword(token) for token in (keywords or data.get("functional", "").split())):
+            basis = ""
 
         parts = [base]
         if functional:
@@ -8738,7 +9218,12 @@ class App(tk.Tk):
                 parts.append(solvent_cmd)
 
         is_tddft = self.program_var.get() == "ORCA" and self.job_tddft_var.get() and self.current_tddft_block.strip()
-        if is_tddft:
+        if keywords and not re.search(r"(?im)^\s*%tddft\b", input_text):
+            flags = {token.upper() for token in keywords}
+            opt = any(re.fullmatch(r"(?:LOOSE|TIGHT|VERYTIGHT|L-?|C)?OPT(?:TS)?", token) for token in flags)
+            freq = bool(flags & {"FREQ", "NUMFREQ", "ANFREQ"})
+            parts.append("opt_freq" if opt and freq else "opt" if opt else "freq" if freq else "sp")
+        elif is_tddft:
             settings = self.__dict__.get("current_tddft_settings") or {}
             parts.extend([tddft_filename_method(settings, self.current_tddft_block), tddft_filename_analysis(settings)])
         elif self.freeze_all_var.get() or self.freeze_heavy_var.get():
@@ -9126,10 +9611,11 @@ class App(tk.Tk):
                 self.append_monitor("Validation warnings were detected before saving.")
         out_path = self.current_input_path
         if not out_path or not os.path.isfile(out_path):
+            suggested_path = Path(self.suggest_input_save_path(self.get_preview_text()))
             out_path = filedialog.asksaveasfilename(
                 defaultextension=".inp" if self.program_var.get() == "ORCA" else ".gjf",
-                initialfile=os.path.basename(self.suggest_input_save_path()),
-                initialdir=os.path.dirname(self.suggest_input_save_path()),
+                initialfile=suggested_path.name,
+                initialdir=str(suggested_path.parent),
                 filetypes=[("Input files", "*.inp *.gjf *.com"), ("All files", "*.*")]
             )
             if not out_path:
@@ -9160,7 +9646,7 @@ class App(tk.Tk):
                 text = self.get_preview_text()
                 if not text.strip():
                     text = self.synchronize_input_preview()
-                suggested = self.suggest_input_save_path()
+                suggested = self.suggest_input_save_path(text)
             out = filedialog.asksaveasfilename(
                 defaultextension=".inp" if self.program_var.get() == "ORCA" else ".gjf",
                 initialfile=os.path.basename(suggested),
@@ -9371,9 +9857,9 @@ class App(tk.Tk):
                 parent=self,
             ):
                 return
-        crystal_habit = self.embedded_tool_controllers.get("crystal_habit")
-        if crystal_habit is not None and crystal_habit.winfo_exists():
-            if not crystal_habit.prepare_for_parent_close():
+        for key in ("crystal_habit", "uspex"):
+            panel = self.embedded_tool_controllers.get(key)
+            if panel is not None and panel.winfo_exists() and not panel.prepare_for_parent_close():
                 return
         self._save_workspace_state_safely()
         self.destroy()
@@ -9785,7 +10271,7 @@ class App(tk.Tk):
         if not allow_decrease:
             value = max(self.monitor_progress_value, value)
         self.monitor_progress_value = value
-        self.monitor_progress_label.configure(text=self._format_monitor_progress(value))
+        self.monitor_progress_label.configure(text="Idle" if value == 0 else "Complete" if value == 100 else "")
         self.update_idletasks()
 
     def _set_monitor_activity(self, message: str = "Working"):
@@ -9844,9 +10330,15 @@ class App(tk.Tk):
             messagebox.showerror("AI progress prompt", str(exc))
 
     def stop_orca(self):
-        proc = self.run_process
+        orca_proc = self.run_process
+        post_proc = self.post_process
+        stopping_post_process = bool(
+            post_proc is not None and post_proc.poll() is None
+            and (orca_proc is None or orca_proc.poll() is not None)
+        )
+        proc = post_proc if stopping_post_process else orca_proc
         if proc is None or proc.poll() is not None:
-            messagebox.showinfo("Stop job", "No running ORCA job was found.")
+            messagebox.showinfo("Stop job", "No running ORCA or post-processing job was found.")
             return
         try:
             if os.name == "nt":
@@ -9859,6 +10351,12 @@ class App(tk.Tk):
                     proc.kill()
         except Exception as exc:
             messagebox.showerror("Stop job error", str(exc))
+            return
+        if stopping_post_process:
+            self.post_process_stop_requested = True
+            self._set_monitor_stage("Stopping WFN/WFX generation")
+            self.status.configure(text="Stopping orca_2aim...")
+            self.append_monitor("Stop requested for orca_2aim.\n")
             return
         if self.active_queue_job is not None:
             self.queue_running = False
@@ -9890,6 +10388,11 @@ class App(tk.Tk):
             messagebox.showerror("Open folder error", str(exc))
 
     def show_project_summary(self):
+        try:
+            self._reload_browser_project()
+        except Exception as exc:
+            messagebox.showerror("Show summary", str(exc), parent=self)
+            return
         summary_path: Optional[Path] = None
         summary_text = ""
         try:
@@ -9968,20 +10471,74 @@ class App(tk.Tk):
             "Status: running orca_2aim; this may take a moment...\n"
         )
         self.update_idletasks()
-        proc = subprocess.run(
+        output_queue: queue.Queue = queue.Queue()
+        proc = subprocess.Popen(
             [orca_2aim_path, base_name],
             cwd=workdir,
             env=subprocess_env_with_executable_dir(orca_2aim_path),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            shell=False
+            bufsize=1,
+            shell=False,
         )
-        if proc.stdout:
-            self.append_monitor(proc.stdout)
+        self.post_process = proc
+        self.post_process_stop_requested = False
+
+        def read_output() -> None:
+            try:
+                if proc.stdout is not None:
+                    for line in iter(proc.stdout.readline, ""):
+                        output_queue.put(line)
+            finally:
+                output_queue.put(None)
+
+        reader = threading.Thread(target=read_output, name="orca-2aim-output", daemon=True)
+        reader.start()
+        reader_finished = False
+        try:
+            while proc.poll() is None or not reader_finished:
+                pending = []
+                while True:
+                    try:
+                        item = output_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if item is None:
+                        reader_finished = True
+                    else:
+                        pending.append(item)
+                if pending:
+                    self.append_monitor("".join(pending))
+                if proc.poll() is not None and reader_finished:
+                    break
+                self._pulse_monitor_activity()
+                try:
+                    self.update()
+                except tk.TclError:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    raise RuntimeError("orca_2aim was stopped because the Builder was closed.")
+                time.sleep(0.10)
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+            reader.join(timeout=1.0)
+            self.post_process = None
+
+        while True:
+            try:
+                item = output_queue.get_nowait()
+            except queue.Empty:
+                break
+            if item is not None:
+                self.append_monitor(item)
         wfn_path = str(Path(workdir) / f"{base_name}.wfn")
         wfx_path = str(Path(workdir) / f"{base_name}.wfx")
         missing = [p for p in (wfn_path, wfx_path) if not os.path.isfile(p)]
+        if self.post_process_stop_requested:
+            self.post_process_stop_requested = False
+            raise RuntimeError("orca_2aim was stopped by the user.")
         if proc.returncode != 0:
             raise RuntimeError(f"orca_2aim finished with exit code {proc.returncode}.")
         if missing:
@@ -10292,9 +10849,15 @@ class App(tk.Tk):
             interaction_error = ""
             context.setdefault("post_processing", {})
             wavefunction_path = ""
-            if context.get("skip_wfn_wfx"):
+            run_data = context.get("data") or {}
+            wavefunction_requested = automatic_wfn_wfx_requested(run_data)
+            if context.get("skip_wfn_wfx") or is_orca_xtb(str(run_data.get("functional", ""))) or not wavefunction_requested:
                 self._set_monitor_progress(75.0)
-                post_messages.append("WFN/WFX generation skipped for emission sequence step.")
+                post_messages.append(
+                    "WFN/WFX generation skipped because it was not requested."
+                    if not wavefunction_requested else
+                    "WFN/WFX generation skipped for this calculation."
+                )
             else:
                 try:
                     self._set_monitor_stage("Generating WFN/WFX")
@@ -10315,7 +10878,8 @@ class App(tk.Tk):
                     context["post_processing"]["wfn_wfx_error"] = str(exc)
                     post_messages.append(f"WFN/WFX generation failed: {exc}")
                     self.append_monitor(f"WFN/WFX generation failed: {exc}\n")
-            if self.job_esp_mep_var.get() and not context.get("skip_wfn_wfx"):
+            esp_requested = run_data["job_esp_mep"] if "job_esp_mep" in run_data else self.job_esp_mep_var.get()
+            if esp_requested and not context.get("skip_wfn_wfx") and not is_orca_xtb(str(run_data.get("functional", ""))):
                 try:
                     self._set_monitor_stage("Generating ESP/MEP cubes")
                     self._set_monitor_progress(78.0)

@@ -1216,6 +1216,23 @@ def save_cp_table(cps: List[CriticalPoint], out_path: Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def save_bond_paths_pdb(paths: List[BondPath], out_path: Path) -> None:
+    """Write the selected exact paths as PDB groups readable by the overlay parser."""
+    lines: List[str] = []
+    serial = 1
+    for residue, path in enumerate(paths, start=1):
+        for point in path.points:
+            x, y, z = point
+            lines.append(
+                f"HETATM{serial:5d}  X   BPT A{residue:4d}    "
+                f"{x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00           X"
+            )
+            serial += 1
+        lines.append("TER")
+    lines.append("END")
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def convert_pdb_cps_to_atom_units(cps: List[CriticalPoint], atoms: Optional[List[Atom]]) -> List[CriticalPoint]:
     if not cps or not atoms:
         return cps
@@ -2488,7 +2505,7 @@ class QTAIMGui(ttk.Frame):
         self.cp_file_path = tk.StringVar()
         self.path_file_path = tk.StringVar()
         self.progress_var = tk.IntVar(value=0)
-        self.progress_text = tk.StringVar(value="0%")
+        self.progress_text = tk.StringVar(value="Idle")
 
         self.show_ncp = tk.BooleanVar(value=False)
         self.show_covalent_bcp = tk.BooleanVar(value=False)
@@ -2531,12 +2548,16 @@ class QTAIMGui(ttk.Frame):
         self._workspace_visible = True
         self.viewer_controls_window: Optional[tk.Toplevel] = None
         self.bcp_manager_window: Optional[tk.Toplevel] = None
+        self._restore_viewer_controls_after_bcp_manager = False
         self.bcp_manager_text: Optional[tk.Text] = None
+        self.bcp_manager_sort = tk.StringVar(value="Index")
         self.bcp_manager_range_start = tk.StringVar(value="")
         self.bcp_manager_range_end = tk.StringVar(value="")
         self._bcp_manager_original_cps: Optional[List[CriticalPoint]] = None
         self._bcp_manager_original_paths: Optional[List[BondPath]] = None
         self._bcp_manager_source_key = None
+        self._bcp_manager_managed_indices: set[int] = set()
+        self._bcp_manager_deleted_indices: set[int] = set()
         self.apply_graphics_settings(load_graphics_settings())
         self.bind_graphics_setting_traces()
         self.settings_window: Optional[tk.Toplevel] = None
@@ -2955,7 +2976,6 @@ class QTAIMGui(ttk.Frame):
             variable=self.progress_var,
             style="Blue.Horizontal.TProgressbar",
         )
-        self.progress_bar.grid(row=0, column=0, sticky="ew")
         ttk.Label(progress_frame, textvariable=self.progress_text, style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(2, 0))
 
         self.viewer_controls_window = tk.Toplevel(self)
@@ -3088,10 +3108,7 @@ class QTAIMGui(ttk.Frame):
 
         def apply() -> None:
             self.progress_var.set(percent)
-            text = f"{percent}%"
-            if message:
-                text += f" - {message}"
-            self.progress_text.set(text)
+            self.progress_text.set(message or "Working")
             try:
                 self.progress_bar.configure(style="Blue.Horizontal.TProgressbar")
             except Exception:
@@ -3683,26 +3700,99 @@ class QTAIMGui(ttk.Frame):
     def _bcp_manager_source_signature(self):
         return (self.input_path.get(), self.log_path.get(), self.cp_file_path.get())
 
-    @staticmethod
-    def _optional_table_float(value: str) -> Optional[float]:
-        value = str(value).strip()
-        return None if value in {"", "-", "None", "none"} else float(value)
-
     def _bcp_manager_lines(self) -> List[str]:
         fragment_ids = molecular_fragment_ids(self.atoms) if self.atoms else []
+        unit = self.cp_energy_unit.get()
         lines = []
-        for cp in sorted(
-            (item for item in self.cps if normalize_cp_type(item.cp_type) == "(3,-1)"),
-            key=lambda item: item.index,
-        ):
+        for cp in sorted(self._visible_bcps_for_management(), key=lambda item: item.index):
             scope = bcp_scope(cp, self.atoms, fragment_ids) if fragment_ids else "unknown"
-            rho = "-" if cp.rho is None else f"{cp.rho:.10g}"
-            lap = "-" if cp.laplacian is None else f"{cp.laplacian:.10g}"
-            lines.append(
-                f"{cp.index}\t{normalize_cp_type(cp.cp_type)}\t{scope}\t"
-                f"{cp.x:.10g}\t{cp.y:.10g}\t{cp.z:.10g}\t{rho}\t{lap}"
-            )
-        return lines
+            energy = format_cp_energy_label(cp, unit) or "unavailable"
+            lines.append(f"{cp.index}\t{scope}\t{energy}")
+        return self._sorted_bcp_manager_rows(lines)
+
+    def _sorted_bcp_manager_rows(self, rows: List[str]) -> List[str]:
+        originals = {str(cp.index): cp for cp in (self._bcp_manager_original_cps or self.cps)}
+
+        def sort_key(row: str):
+            fields = row.split()
+            cp = originals.get(fields[0]) if fields else None
+            if cp is None:
+                return (2, 0, 0)
+            if self.bcp_manager_sort.get() == "Energy":
+                energy, source = cp_energy_value(cp)
+                if source == "0.5V" and energy is not None and math.isfinite(energy):
+                    return (0, energy, cp.index)
+                return (1, 0, cp.index)
+            return (0, 0, cp.index)
+
+        return sorted(rows, key=sort_key)
+
+    def _sort_visible_bcp_manager_rows(self, _event=None) -> None:
+        text = self.bcp_manager_text
+        if text is None:
+            return
+        rows = text.get("1.0", "end-1c").splitlines()
+        sorted_rows = self._sorted_bcp_manager_rows(rows)
+        if rows != sorted_rows:
+            text.delete("1.0", tk.END)
+            text.insert("1.0", "\n".join(sorted_rows))
+
+    def _visible_bcps_for_management(self) -> List[CriticalPoint]:
+        fragment_ids = molecular_fragment_ids(self.atoms) if self.atoms else []
+        visible = []
+        for cp in self.cps:
+            if normalize_cp_type(cp.cp_type) != "(3,-1)":
+                continue
+            if not bcp_visible_by_strength(
+                cp,
+                bool(self.show_covalent_bcp.get()),
+                bool(self.show_non_covalent_bcp.get()),
+                DEFAULT_BCP_COVALENT_RHO_THRESHOLD,
+            ):
+                continue
+            scope = bcp_scope(cp, self.atoms, fragment_ids) if fragment_ids else "unknown"
+            if not qtaim_scope_visible(
+                scope,
+                bool(self.show_intermolecular_bcp_paths.get()),
+                bool(self.show_intramolecular_bcp_paths.get()),
+            ):
+                continue
+            visible.append(cp)
+        return visible
+
+    def _visible_cps_for_overlay(self) -> List[CriticalPoint]:
+        visible_bcps = {cp.index for cp in self._visible_bcps_for_management()}
+        visible = []
+        for cp in self.cps:
+            cp_type = normalize_cp_type(cp.cp_type)
+            if cp_type == "(3,-1)" and cp.index in visible_bcps:
+                visible.append(cp)
+            elif cp_type == "(3,-3)" and bool(self.show_ncp.get()):
+                visible.append(cp)
+            elif cp_type == "(3,+1)" and bool(self.show_rcp.get()):
+                visible.append(cp)
+            elif cp_type == "(3,+3)" and bool(self.show_ccp.get()):
+                visible.append(cp)
+            elif cp_type == "unknown" and bool(self.show_unknown.get()):
+                visible.append(cp)
+        return visible
+
+    def _visible_paths_for_overlay(self, visible_cps: List[CriticalPoint]) -> List[BondPath]:
+        if not bool(self.show_bond_paths.get()):
+            return []
+        ranged_paths = select_bond_paths_by_range(self.bond_paths, self.path_display_range.get())
+        visible_bcp_indices = {
+            cp.index for cp in visible_cps if normalize_cp_type(cp.cp_type) == "(3,-1)"
+        }
+        all_bcps = [cp for cp in self.cps if normalize_cp_type(cp.cp_type) == "(3,-1)"]
+        typical_step = _typical_path_step(ranged_paths)
+        tolerance = max(0.12, min(0.60, typical_step * 3.0 if typical_step else 0.30))
+        visible = []
+        for path in ranged_paths:
+            cp = _bond_path_associated_cp(path, all_bcps, tolerance)
+            if cp is not None and cp.index in visible_bcp_indices:
+                visible.append(path)
+        return visible
 
     def _refresh_bcp_manager_table(self) -> None:
         if self.bcp_manager_text is None:
@@ -3721,32 +3811,20 @@ class QTAIMGui(ttk.Frame):
         parsed: List[CriticalPoint] = []
         seen = set()
         for line_number, raw in enumerate(self.bcp_manager_text.get("1.0", tk.END).splitlines(), start=1):
-            line = raw.strip()
-            if not line:
+            fields = raw.split()
+            if not fields:
                 continue
-            fields = line.split()
-            if len(fields) < 8:
-                raise ValueError(f"BCP table line {line_number} needs 8 columns.")
-            index = int(fields[0])
+            try:
+                index = int(fields[0])
+            except ValueError as exc:
+                raise ValueError(f"BCP table line {line_number} must start with a BCP index.") from exc
             if index in seen:
                 raise ValueError(f"BCP index {index} is duplicated in the edited table.")
             seen.add(index)
             source = originals.get(index)
             if source is None:
                 raise ValueError(f"BCP index {index} was not present in the parsed source table.")
-            parsed.append(CriticalPoint(
-                index=index,
-                cp_type=fields[1],
-                x=float(fields[3]),
-                y=float(fields[4]),
-                z=float(fields[5]),
-                rho=self._optional_table_float(fields[6]),
-                laplacian=self._optional_table_float(fields[7]),
-                ellipticity=source.ellipticity,
-                kinetic_energy_density=source.kinetic_energy_density,
-                potential_energy_density=source.potential_energy_density,
-                energy_density=source.energy_density,
-            ))
+            parsed.append(source)
         return parsed
 
     def _paths_for_managed_bcps(self, kept_indices: set[int]) -> List[BondPath]:
@@ -3767,16 +3845,31 @@ class QTAIMGui(ttk.Frame):
     def apply_edited_bcp_table(self) -> None:
         try:
             edited_bcps = self._parse_bcp_manager_table()
+            original_cps = list(self._bcp_manager_original_cps or self.cps)
+            edited_indices = {cp.index for cp in edited_bcps}
+            self._bcp_manager_deleted_indices.update(
+                self._bcp_manager_managed_indices - edited_indices
+            )
+            self._bcp_manager_deleted_indices.difference_update(edited_indices)
             non_bcps = [
-                cp for cp in (self._bcp_manager_original_cps or self.cps)
+                cp for cp in original_cps
                 if normalize_cp_type(cp.cp_type) != "(3,-1)"
             ]
-            kept_indices = {cp.index for cp in edited_bcps}
-            self.cps = non_bcps + edited_bcps
+            unmanaged_bcps = [
+                cp for cp in original_cps
+                if normalize_cp_type(cp.cp_type) == "(3,-1)"
+                and cp.index not in self._bcp_manager_managed_indices
+                and cp.index not in self._bcp_manager_deleted_indices
+            ]
+            self.cps = non_bcps + unmanaged_bcps + edited_bcps
+            kept_indices = {
+                cp.index for cp in self.cps if normalize_cp_type(cp.cp_type) == "(3,-1)"
+            }
             self.bond_paths = self._paths_for_managed_bcps(kept_indices)
             self._refresh_bcp_manager_table()
             self.log(f"Applied manual BCP table: {len(edited_bcps)} BCP(s) and {len(self.bond_paths)} associated path(s) retained.")
             self.schedule_live_plot_update()
+            self._tile_bcp_manager_and_viewer()
         except Exception as exc:
             messagebox.showerror("Manual BCP management", str(exc), parent=self.bcp_manager_window or self)
 
@@ -3791,6 +3884,7 @@ class QTAIMGui(ttk.Frame):
         first = int(str(ranges[0]).split(".")[0])
         last = int(str(ranges[-1]).split(".")[0])
         text.delete(f"{first}.0", f"{last + 1}.0")
+        self.apply_edited_bcp_table()
 
     def remove_bcp_index_range(self) -> None:
         try:
@@ -3816,15 +3910,44 @@ class QTAIMGui(ttk.Frame):
                 kept.append(raw)
         self.bcp_manager_text.delete("1.0", tk.END)
         self.bcp_manager_text.insert(tk.END, "\n".join(kept))
+        self.apply_edited_bcp_table()
 
     def restore_all_managed_bcps(self) -> None:
         if self._bcp_manager_original_cps is None:
             return
         self.cps = list(self._bcp_manager_original_cps)
         self.bond_paths = list(self._bcp_manager_original_paths or [])
+        self._bcp_manager_deleted_indices.clear()
         self._refresh_bcp_manager_table()
         self.log("Restored all parsed BCPs and QTAIM paths.")
         self.schedule_live_plot_update()
+        self._tile_bcp_manager_and_viewer()
+
+    def _visible_bcp_manager(self) -> Optional[tk.Toplevel]:
+        win = self.bcp_manager_window
+        if win is not None and win.winfo_exists() and win.state() != "withdrawn":
+            return win
+        return None
+
+    def _tile_bcp_manager_and_viewer(self) -> None:
+        win = self._visible_bcp_manager()
+        if win is not None and self.is_plotter_alive():
+            layout = compute_visualization_layout(win, control_width=720, control_height=600)
+            place_visualization_windows(win, self.plotter, layout)
+
+    def _show_bcp_manager(self, win: tk.Toplevel) -> None:
+        if self.viewer_controls_are_visible():
+            self.viewer_controls_window.withdraw()
+            self._restore_viewer_controls_after_bcp_manager = True
+        win.deiconify()
+        win.lift()
+        win.after_idle(self._tile_bcp_manager_and_viewer)
+
+    def _close_bcp_manager(self) -> None:
+        self.bcp_manager_window.withdraw()
+        if self._restore_viewer_controls_after_bcp_manager:
+            self._restore_viewer_controls_after_bcp_manager = False
+            self.show_viewer_controls()
 
     def open_bcp_manager(self) -> None:
         try:
@@ -3840,22 +3963,22 @@ class QTAIMGui(ttk.Frame):
             self._bcp_manager_source_key = source_key
             self._bcp_manager_original_cps = list(self.cps)
             self._bcp_manager_original_paths = list(self.bond_paths)
+            self._bcp_manager_deleted_indices.clear()
+        self._bcp_manager_managed_indices = {cp.index for cp in self._visible_bcps_for_management()}
         if self.bcp_manager_window is not None and self.bcp_manager_window.winfo_exists():
             self._refresh_bcp_manager_table()
-            self.bcp_manager_window.deiconify()
-            self.bcp_manager_window.lift()
+            self._show_bcp_manager(self.bcp_manager_window)
             return
 
         win = tk.Toplevel(self)
         self.bcp_manager_window = win
         win.title("Manual BCP management")
-        win.geometry("980x600")
-        win.transient(self.winfo_toplevel())
+        win.geometry("720x600")
         outer = ttk.Frame(win, padding=12)
         outer.pack(fill="both", expand=True)
         ttk.Label(
             outer,
-            text="Editable columns: index, type, scope, x, y, z, rho, Laplacian. Delete lines or edit values, then apply.",
+            text="BCP index, scope, and estimated interaction energy (½V). Delete rows, then apply the list.",
             wraplength=900,
             justify="left",
         ).pack(anchor="w", pady=(0, 8))
@@ -3869,6 +3992,16 @@ class QTAIMGui(ttk.Frame):
         ttk.Label(actions, text="to").pack(side="left", padx=4)
         ttk.Entry(actions, textvariable=self.bcp_manager_range_end, width=7).pack(side="left")
         ttk.Button(actions, text="Remove range", command=self.remove_bcp_index_range).pack(side="left", padx=(6, 0))
+        sort_controls = ttk.Frame(outer)
+        sort_controls.pack(fill="x", pady=(0, 8))
+        ttk.Label(sort_controls, text="Sort by").pack(side="left")
+        sort_by = ttk.Combobox(
+            sort_controls, textvariable=self.bcp_manager_sort,
+            values=("Index", "Energy"), state="readonly", width=10,
+        )
+        sort_by.pack(side="left", padx=(6, 0))
+        sort_by.bind("<<ComboboxSelected>>", self._sort_visible_bcp_manager_rows)
+
         table_frame = ttk.Frame(outer)
         table_frame.pack(fill="both", expand=True)
         text = tk.Text(table_frame, wrap="none", font=("Consolas", 10), undo=True)
@@ -3883,9 +4016,10 @@ class QTAIMGui(ttk.Frame):
         table_frame.columnconfigure(0, weight=1)
         bottom = ttk.Frame(outer)
         bottom.pack(fill="x", pady=(8, 0))
-        ttk.Button(bottom, text="Close", command=win.withdraw).pack(side="right")
-        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+        ttk.Button(bottom, text="Close", command=self._close_bcp_manager).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", self._close_bcp_manager)
         self._refresh_bcp_manager_table()
+        self._show_bcp_manager(win)
 
     def ensure_plot_data_loaded(self) -> None:
         if not self.atoms:
@@ -4031,18 +4165,28 @@ class QTAIMGui(ttk.Frame):
                 initialized = False
             if initialized:
                 self.plotter.render()
-                bring_pyvista_window_to_front(self.plotter, delay_s=0.05)
+                if self._visible_bcp_manager() is None:
+                    bring_pyvista_window_to_front(self.plotter, delay_s=0.05)
+                else:
+                    self._tile_bcp_manager_and_viewer()
             else:
-                place_visualization_windows(self.viewer_controls_window, self.plotter, tiled_layout)
-                bring_pyvista_window_to_front(self.plotter)
+                if self._visible_bcp_manager() is None:
+                    place_visualization_windows(self.viewer_controls_window, self.plotter, tiled_layout)
+                    bring_pyvista_window_to_front(self.plotter)
+                else:
+                    self._tile_bcp_manager_and_viewer()
                 self.plotter.show(title="QTAIM", interactive_update=True, auto_close=False)
-                place_visualization_windows(self.viewer_controls_window, self.plotter, tiled_layout)
-                bring_pyvista_window_to_front(self.plotter, delay_s=0.05)
-                self.after(
-                    120,
-                    lambda: place_visualization_windows(self.viewer_controls_window, self.plotter, tiled_layout),
-                )
-                self.after(180, self.show_viewer_controls)
+                if self._visible_bcp_manager() is None:
+                    place_visualization_windows(self.viewer_controls_window, self.plotter, tiled_layout)
+                    bring_pyvista_window_to_front(self.plotter, delay_s=0.05)
+                    self.after(
+                        120,
+                        lambda: place_visualization_windows(self.viewer_controls_window, self.plotter, tiled_layout),
+                    )
+                    self.after(180, self.show_viewer_controls)
+                else:
+                    self._tile_bcp_manager_and_viewer()
+                    self.after_idle(self._tile_bcp_manager_and_viewer)
         except Exception as exc:
             if live:
                 self.log(f"Live plot update skipped: {exc}")
@@ -4129,22 +4273,24 @@ class QTAIMGui(ttk.Frame):
             self.log(f"Using matching NCI RDG cube: {rdg_file}")
             self.log(f"Using matching NCI sign(lambda2)rho cube: {signrho_file}")
 
-            # Pass the exact CP records currently displayed by QTAIM.  The
-            # originally selected source may be a coordinate-only CPs.pdb even
-            # after QTAIM enriched self.cps with V(r)/H(r) properties.
-            if self.cps:
-                overlay_cp_file = wavefunction_path.parent / f"{wavefunction_path.stem}_qtaim_overlay_cps.tsv"
-                save_cp_table(self.cps, overlay_cp_file)
-                command.extend(["--cp", str(overlay_cp_file)])
-                self.log(f"Exported current QTAIM CP properties for overlay: {overlay_cp_file}")
-            else:
-                cp_file = self.cp_file_path.get().strip()
-                if cp_file and Path(cp_file).is_file():
-                    command.extend(["--cp", cp_file])
+            # Export an explicit snapshot of the QTAIM layers visible now.
+            # This preserves strength/scope filters and manual BCP deletions;
+            # the overlay must never silently reload the complete source files.
+            visible_cps = self._visible_cps_for_overlay()
+            overlay_cp_file = wavefunction_path.parent / f"{wavefunction_path.stem}_qtaim_overlay_cps.tsv"
+            save_cp_table(visible_cps, overlay_cp_file)
+            command.extend(["--cp", str(overlay_cp_file)])
+            self.log(
+                f"Exported visible QTAIM CP subset for overlay: {len(visible_cps)}/{len(self.cps)} CP(s)."
+            )
 
-            path_file = self.path_file_path.get().strip()
-            if path_file and Path(path_file).is_file():
-                command.extend(["--paths", path_file])
+            visible_paths = self._visible_paths_for_overlay(visible_cps)
+            overlay_path_file = wavefunction_path.parent / f"{wavefunction_path.stem}_qtaim_overlay_paths.pdb"
+            save_bond_paths_pdb(visible_paths, overlay_path_file)
+            command.extend(["--paths", str(overlay_path_file)])
+            self.log(
+                f"Exported visible QTAIM path subset for overlay: {len(visible_paths)}/{len(self.bond_paths)} path(s)."
+            )
 
             image_size = self.selected_image_size()
             if image_size is None and self.is_plotter_alive():
