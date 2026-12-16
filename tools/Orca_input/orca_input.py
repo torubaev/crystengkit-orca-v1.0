@@ -81,6 +81,7 @@ DEFAULT_HOMO_LUMO_SCRIPT = TOOLS_ROOT / "HOMO_LUMO" / "HOMO_LUMO_v2.py"
 DEFAULT_ESP_SCRIPT = TOOLS_ROOT / "VisMap_5.0" / "VisMap5.6_pyvista.py"
 DEFAULT_NCI_SCRIPT = TOOLS_ROOT / "NCI_plot" / "nci_plotter.py"
 DEFAULT_QTAIM_SCRIPT = TOOLS_ROOT / "qtaim-cp" / "qtaim.py"
+DEFAULT_ELF_SCRIPT = TOOLS_ROOT / "elf" / "elf_gui.py"
 DEFAULT_TD_DFT_SCRIPT = TOOLS_ROOT / Path("TD_DFT") / "td_dft_module.py"
 DEFAULT_CRYSTAL_HABIT_SCRIPT = TOOLS_ROOT / "crystal_habit" / "crystal_habit_gui.py"
 DEFAULT_USPEX_SCRIPT = TOOLS_ROOT / "uspex" / "uspex_gui.py"
@@ -4245,6 +4246,7 @@ class App(tk.Tk):
         self.esp_script_var = tk.StringVar(value=str(DEFAULT_ESP_SCRIPT))
         self.nci_script_var = tk.StringVar(value=str(DEFAULT_NCI_SCRIPT))
         self.qtaim_script_var = tk.StringVar(value=str(DEFAULT_QTAIM_SCRIPT))
+        self.elf_script_var = tk.StringVar(value=str(DEFAULT_ELF_SCRIPT))
         self.launch_python_var = tk.StringVar(value=sys.executable)
         self.esp_python_var = tk.StringVar(value=default_esp_python_command())
         self.nci_python_var = tk.StringVar(value=default_nci_python_command())
@@ -4474,6 +4476,7 @@ class App(tk.Tk):
             "ESP map": "Electrostatic Potential",
             "NCI plot": "Noncovalent Interactions",
             "QTAIM CP": "QTAIM Critical Points",
+            "ELF": "Electron Localization Function",
             "TD-DFT": "TD-DFT",
             "Crystal Habit": "Crystal Habit Builder",
             "USPEX": "USPEX",
@@ -4532,7 +4535,7 @@ class App(tk.Tk):
                 thermo_row.grid()
             else:
                 thermo_row.grid_remove()
-        for action_name in ("TD-DFT", "Crystal Habit", "USPEX"):
+        for action_name in ("ELF", "TD-DFT", "Crystal Habit", "USPEX"):
             advanced_action = self.workspace_action_widgets.get(action_name)
             if advanced_action is None:
                 continue
@@ -4567,16 +4570,17 @@ class App(tk.Tk):
         self._add_header_image_action(header, 4, ESP_ICON_PATH, "ESP map", self.launch_esp)
         self._add_header_image_action(header, 5, NCI_ICON_PATH, "NCI plot", self.launch_nci)
         self._add_header_image_action(header, 6, QTAIM_ICON_PATH, "QTAIM CP", self.launch_qtaim)
-        self._add_header_image_action(header, 7, HOMO_LUMO_ICON_PATH, "TD-DFT", self.launch_td_dft)
+        self._add_header_image_action(header, 7, None, "ELF", self.launch_elf)
+        self._add_header_image_action(header, 8, HOMO_LUMO_ICON_PATH, "TD-DFT", self.launch_td_dft)
         self._add_header_image_action(
             header,
-            8,
+            9,
             CRYSTAL_HABIT_ICON_PATH,
             "Crystal Habit",
             self.launch_crystal_habit,
             icon_max_size=88,
         )
-        self._add_header_image_action(header, 9, None, "USPEX", self.launch_uspex)
+        self._add_header_image_action(header, 10, None, "USPEX", self.launch_uspex)
 
         self.workspace_host = ttk.Frame(self, style="Panel.TFrame")
         self.workspace_host.grid(row=1, column=0, sticky="nsew")
@@ -5431,6 +5435,7 @@ class App(tk.Tk):
         action_labels = {
             "homo_lumo": "HOMO LUMO", "esp": "ESP map", "nci": "NCI plot",
             "qtaim": "QTAIM CP", "tddft": "TD-DFT", "torsion": "TD-DFT",
+            "elf": "ELF",
             "crystal_habit": "Crystal Habit",
             "uspex": "USPEX",
         }
@@ -7397,6 +7402,7 @@ class App(tk.Tk):
                 "esp": "Electrostatic Potential",
                 "nci": "Noncovalent Interactions",
                 "qtaim": "QTAIM Critical Points",
+                "elf": "Electron Localization Function",
                 "crystal_habit": "Crystal Habit Builder",
                 "uspex": "USPEX",
             }
@@ -7588,6 +7594,40 @@ class App(tk.Tk):
             self._show_embedded_workspace("qtaim", "QTAIM Critical Points")
         except Exception as exc:
             messagebox.showerror("QTAIM CP launcher", str(exc), parent=self)
+
+    def launch_elf(self):
+        try:
+            wavefunction_path = None
+            try:
+                out_path = self._recent_output_path()
+                wavefunction_path = self._matching_nci_input_path(out_path)
+            except (ValueError, OSError):
+                pass
+            page = self._embedded_tool_page("elf")
+            panel = self.embedded_tool_controllers.get("elf")
+            if panel is None or not panel.winfo_exists():
+                module = self._load_embedded_tool_module("elf", str(DEFAULT_ELF_SCRIPT))
+                panel = module.ToolPanel(
+                    page,
+                    initial_wavefunction=wavefunction_path,
+                    initial_multiwfn=self.multiwfn_path_var.get().strip() or None,
+                    embedded=True,
+                    generate_wavefunction_callback=self._elf_generate_wavefunction,
+                )
+                panel.pack(fill="both", expand=True)
+                self.embedded_tool_controllers["elf"] = panel
+                self._restore_workspace_state()
+            panel.set_builder_source(wavefunction_path or "")
+            self._show_embedded_workspace("elf", "Electron Localization Function")
+        except Exception as exc:
+            messagebox.showerror("ELF launcher", str(exc), parent=self)
+
+    def _elf_generate_wavefunction(self):
+        self.generate_wavefunction_files()
+        try:
+            return self._matching_nci_input_path(self._recent_output_path())
+        except (ValueError, OSError):
+            return None
 
 
     def parse_current_structure(self) -> Structure:

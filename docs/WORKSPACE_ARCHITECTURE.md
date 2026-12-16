@@ -2,11 +2,11 @@
 
 The Builder is the application shell. Its top navigation remains visible while
 the central workspace changes between Input, HOMO-LUMO, ESP / VisMap, NCI,
-QTAIM, TD-DFT, Torsion Scan, and Crystal Habit pages. Crystal Habit is shown in
+ELF, QTAIM, TD-DFT, Torsion Scan, and Crystal Habit pages. Crystal Habit is shown in
 the Advanced interface.
 
 Basic mode presents Input, HOMO-LUMO, ESP / VisMap, NCI, and QTAIM. Advanced
-mode retains those pages and adds the specialist TD-DFT, Torsion Scan, and
+mode retains those pages and adds the specialist ELF, TD-DFT, Torsion Scan, and
 Crystal Habit controls. Switching mode changes visibility only; mounted pages
 and their current state are preserved.
 
@@ -21,11 +21,17 @@ and their current state are preserved.
   copied between projects.
 - Confirmations, file choosers, and errors remain ordinary modal dialogs.
 
-PyVista remains a native graphics window. ESP, NCI, and QTAIM open a narrow
+PyVista remains a native graphics window. ESP, NCI, ELF, and QTAIM open a narrow
 always-on-top visualization-control panel beside the viewer. Controls update the
 existing scene in real time. Closing that panel leaves the viewer open, and the
 Viewer controls button on the corresponding page restores it. Native window
 reparenting is not used.
+
+ELF keeps calculation/source controls on its Builder page and opens 3D
+isosurfaces and three-atom 2D slices in the native viewer. Its persistent state
+includes the isovalue, opacity, plane indices, slice-axis visibility, atom-label
+visibility, and scalar-bar text color. Atom numbering is always 1-based in
+wavefunction/cube file order.
 
 Class-based tools expose reusable page components. Compatibility wrappers may
 still be used by development or direct-launch entry points, but normal user

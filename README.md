@@ -1,4 +1,4 @@
-# CrystEngKit: From CIF files to ESP, NCI, and QTAIM plots in a few clicks — a practical suite for supramolecular chemistry and crystal engineering computations.
+# CrystEngKit: From CIF files to ESP, NCI, ELF, and QTAIM plots in a few clicks — a practical suite for supramolecular chemistry and crystal engineering computations.
 
 <img title="" src="images/wiki/CpFe(CO)2X_DITFB_COVER_1000x1300.png" alt="Journal cover art example with molecular visualization" width="207"> <img title="" src="images/wiki/ZfK_C2H2I2_COVER.png" alt="Journal cover art example for crystal engineering" width="203"> <img title="" src="images/wiki/jctcce.2014.10.issue-2.largecover.jpg" alt="Journal issue cover with computational chemistry artwork" width="204">
 
@@ -42,7 +42,7 @@ CDXML/CDXM files are imported natively from either stored `xyz` coordinates or o
 The suite is built around widely used, freely available academic/freeware programs. ORCA[^orca-site] is used for quantum-chemical calculations. Multiwfn[^multiwfn-site] is used for:
 
 - wavefunction analysis;
-- ESP/NCI cube generation; and
+- ESP, NCI, and ELF cube generation; and
 - QTAIM critical-point analysis.
 
 CrystEngKit does not replace these programs; it provides a practical shell that helps experimental chemists make the first steps into quantum-chemical calculations and convert results into:
@@ -60,7 +60,8 @@ CrystEngKit is intended to run with Python 3.9 or newer on:
 The Orca Input Builder checks for installed Python interpreters on startup and uses the newest suitable Python it finds for companion tools such as:
 
 - ESP;
-- NCI; and
+- NCI;
+- ELF; and
 - QTAIM viewers.
 
 ORCA, Multiwfn, and optional external tools must still be installed in versions suitable for your operating system.
@@ -76,7 +77,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - generate manuscript-ready computation summaries for experimental sections and supporting information
 - configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
-- launch HOMO-LUMO, ESP, NCI, QTAIM, TD-DFT, Crystal Habit, and interaction-energy calculations and visualizations.
+- launch HOMO-LUMO, ESP, NCI, ELF, QTAIM, TD-DFT, Crystal Habit, and interaction-energy calculations and visualizations.
 
 ![Orca Input builder. Intermolecular computation section](images/wiki/orca-input_2.png)
 
@@ -115,7 +116,7 @@ CrystEngKit uses external chemistry programs that must be installed separately:
 - **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, for quantum-chemical calculations
 - Choose the ORCA version and platform build you need from the Filebase, then select its executable in the Builder. The Builder checks executable identity without pinning a version. Available methods and keywords depend on the selected build.
 - **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, from the ORCA package, for creating wavefunction files
-- **[Multiwfn](http://sobereva.com/multiwfn/)**, for ESP, NCI, and QTAIM analysis
+- **[Multiwfn](http://sobereva.com/multiwfn/)**, for ESP, NCI, ELF, and QTAIM analysis
 
 The installer does not install ORCA or Multiwfn, because they have their own official download pages and license terms. If the installer reports that one of them is missing, install it from the official source and run the installer again. On Windows, setup offers Open Babel 3.1.1 as a checked optional component for additional molecular formats and Microsoft MPI Runtime as a checked optional component for parallel ORCA calculations; either checkbox can be cleared. If MPI is skipped or cannot be installed, CrystEngKit automatically defaults generated ORCA inputs to one process.
 
@@ -128,7 +129,7 @@ You need:
 - **Python 3.9 or newer**
 - the Python packages listed in `requirements.txt`
 - **[Open Babel](https://openbabel.org/)** for binary CDX and additional molecular formats
-- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, and QTAIM workflow
+- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, ELF, and QTAIM workflow
 
 After downloading or cloning the repository, run the checker.
 
@@ -182,12 +183,13 @@ The Builder's top navigation changes the central workspace between:
 - **ESP map**;
 - **NCI plot**;
 - **QTAIM CP**;
+- **ELF** (Advanced interface);
 - **TD-DFT**; and
 - **Crystal Habit** (Advanced interface).
 
 **Basic interface** presents the everyday calculation and analysis controls:
 Input, HOMO-LUMO, ESP, NCI, and QTAIM. **Advanced interface** keeps all Basic
-controls and adds the specialist TD-DFT and Crystal Habit pages. Changing the
+controls and adds the specialist ELF, TD-DFT, and Crystal Habit pages. Changing the
 interface mode does not discard loaded structures, settings, or results.
 
 The active
@@ -205,7 +207,8 @@ the Builder without closing the active analysis page.
 Molecular graphics use native PyVista viewer windows for:
 
 - ESP;
-- NCI; and
+- NCI;
+- ELF; and
 - QTAIM.
 
 the visualization controls open in a narrow always-on-top panel beside the
@@ -564,6 +567,35 @@ The NCI viewer uses the same side-by-side control arrangement. Surface and
 molecule controls update the existing PyVista scene in real time; NCI opacity
 changes only the interaction surface, not the molecular model.
 
+### Electron Localization Function (ELF)
+
+The ELF tool generates an Electron Localization Function cube from an existing
+`.wfx` or `.wfn` wavefunction through the configured Multiwfn executable. It can
+also open an existing ELF Gaussian cube directly, without rerunning ORCA or
+Multiwfn. From the Builder, the tool adopts the matching completed-job
+wavefunction when one is available; **Generate WFN/WFX** can prepare one from a
+matching ORCA `.gbw` file. The editable wavefunction dropdown retains the seven
+most recently used existing `.wfx`/`.wfn` files for quick reuse.
+
+The dedicated native PyVista viewer provides two views of the same validated
+cube:
+
+- a 3D ELF isosurface, initially at ELF = 0.85, with adjustable isovalue and opacity;
+- a 2D slice through three distinct, noncollinear atoms entered with 1-based
+  coordinate-file indices or selected in the viewer.
+
+The 2D slice uses a fixed ELF range of 0–1. **Show slice axis box** is off by
+default to keep exported figures uncluttered. **Show atom labels** is on by
+default and displays the 1-based cube/wavefunction indices; clear it to remove
+all atom labels. **Scale text color** changes the scalar-bar title and numbers
+between white and black so they remain legible against the plotted slice.
+Changing display options does not rerun Multiwfn. The displayed 3D or 2D view
+can be saved as PNG, and the validated ELF cube can be copied separately.
+
+ELF is dimensionless and normally ranges from 0 to 1. It describes localization
+within the chosen electronic-structure model; an ELF feature is not by itself a
+bond order, interaction energy, or proof of a chemical bond.
+
 ### QTAIM Critical Points Viewer
 
 ![QTAIM critical points viewer](images/wiki/orca_qtaim_1.png)
@@ -778,12 +810,14 @@ The currently active tool is highlighted in the top panel, and its name appears 
 - `HOMO LUMO` for orbital energy diagrams and, from ORCA `.out` / `.gbw` pairs, MO surface images and contact sheets
 - `ESP map` for electrostatic-potential surfaces
 - `NCI plot` for RDG / sign(lambda2)rho noncovalent-interaction surfaces
+- `ELF` for 3D localization isosurfaces and arbitrary three-atom 2D slices
 - `QTAIM CP` for critical-point inspection
 
 These analyses require real wavefunction files such as `.wfn` or `.wfx`:
 
 - ESP;
-- NCI; and
+- NCI;
+- ELF; and
 - QTAIM.
 
 In CrystEngKit they are generated automatically by default after the ORCA job finishes. If an older project does not contain them, load or select the corresponding ORCA output and click `Generate WFN/WFX`; this uses `orca_2aim` and requires the matching `.gbw` file to be present.
@@ -1059,6 +1093,20 @@ Check:
 - that the QTAIM CP script path and Python 3.9+ command are correct in `Settings`
 - that Multiwfn is able to complete the QTAIM critical-point search for your structure
 - that the selected file is from a completed calculation, not a failed or unfinished job
+
+### ELF generation or viewing does not work
+
+Check:
+
+- that the selected `.wfx` or `.wfn` belongs to the intended completed job;
+- that Multiwfn is installed and selected before generating a new ELF cube;
+- that the generated cube is complete and its values are finite and within the ELF range;
+- that three distinct, noncollinear atom indices were selected for a 2D slice; and
+- that `numpy` and `pyvista` are installed for visualization.
+
+An existing valid ELF cube can be opened without ORCA or Multiwfn. If an ELF
+window was already open while the program was updated, restart CrystEngKit so
+the viewer loads the new code and controls.
 
 ### Structure preview does not open
 
