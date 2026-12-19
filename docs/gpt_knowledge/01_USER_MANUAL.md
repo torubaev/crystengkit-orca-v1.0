@@ -14,7 +14,7 @@ Task and concept reference for the current CrystEngKit-ORCA interface. When dupl
 
     CrystEngKit-ORCA is a graphical suite for preparing selected quantum-chemical calculations and visualizing selected results relevant to supramolecular chemistry, crystal engineering, molecular materials, and related experimental research.
 
-Its central application is the **ORCA Input Builder**. The Builder reads supported molecular or crystallographic structure files, prepares ORCA or Gaussian input text, can launch ORCA, displays the running output in the shared `Show input` / `Job monitor` panel, and provides access to companion analysis tools. The companion tools cover HOMO-LUMO diagrams and molecular-orbital surfaces, electrostatic-potential surfaces, NCI plots, QTAIM critical points and paths, combined NCI + QTAIM views, and Crystal Habit calculations.
+Its central application is the **ORCA Input Builder**. The Builder reads supported molecular or crystallographic structure files, prepares ORCA or Gaussian input text, can launch ORCA, displays the running output in the shared `Show input` / `Job monitor` panel, and provides access to companion analysis tools. The companion tools cover HOMO-LUMO diagrams and molecular-orbital surfaces, electrostatic-potential surfaces, NCI plots, QTAIM critical points and paths, combined NCI + QTAIM views, Crystal Habit calculations, and USPEX searches.
 
 
 
@@ -1073,7 +1073,7 @@ Launches the configured ORCA executable and switches the shared panel to `Job mo
 
 ## Analysis toolbar
 
-Launches the HOMO-LUMO, ESP, NCI, QTAIM, and Crystal Habit tools. Crystal Habit is available in the Advanced interface. Each tool has different file prerequisites; a button being available does not mean the current job has produced all required files.
+Launches the HOMO-LUMO, ESP, NCI, QTAIM, Crystal Habit, and USPEX tools. Crystal Habit and USPEX are available in the Advanced interface. Each tool has different file prerequisites; a button being available does not mean the current job has produced all required files.
 
 
 ## Source: tmp/crystengkit_documentation/docs/manual/orca-input-builder/job-monitor-output.md
@@ -1512,7 +1512,7 @@ screenshot dialogs suggest descriptive names but remain editable.
 ## Source: README.md
 
 
-# CrystEngKit: From CIF files to ESP, NCI, and QTAIM plots in a few clicks — a practical suite for supramolecular chemistry and crystal engineering computations.
+# CrystEngKit: From CIF files to ESP, NCI, ELF, and QTAIM plots in a few clicks — a practical suite for supramolecular chemistry and crystal engineering computations.
 
 <img title="" src="images/wiki/CpFe(CO)2X_DITFB_COVER_1000x1300.png" alt="Journal cover art example with molecular visualization" width="207"> <img title="" src="images/wiki/ZfK_C2H2I2_COVER.png" alt="Journal cover art example for crystal engineering" width="203"> <img title="" src="images/wiki/jctcce.2014.10.issue-2.largecover.jpg" alt="Journal issue cover with computational chemistry artwork" width="204">
 
@@ -1556,7 +1556,7 @@ CDXML/CDXM files are imported natively from either stored `xyz` coordinates or o
 The suite is built around widely used, freely available academic/freeware programs. ORCA[^orca-site] is used for quantum-chemical calculations. Multiwfn[^multiwfn-site] is used for:
 
 - wavefunction analysis;
-- ESP/NCI cube generation; and
+- ESP, NCI, and ELF cube generation; and
 - QTAIM critical-point analysis.
 
 CrystEngKit does not replace these programs; it provides a practical shell that helps experimental chemists make the first steps into quantum-chemical calculations and convert results into:
@@ -1574,7 +1574,8 @@ CrystEngKit is intended to run with Python 3.9 or newer on:
 The Orca Input Builder checks for installed Python interpreters on startup and uses the newest suitable Python it finds for companion tools such as:
 
 - ESP;
-- NCI; and
+- NCI;
+- ELF; and
 - QTAIM viewers.
 
 ORCA, Multiwfn, and optional external tools must still be installed in versions suitable for your operating system.
@@ -1588,8 +1589,9 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - organize saved ORCA inputs into named, persistent job queues and run them sequentially
 - prepare a privacy-redacted ORCA-progress prompt for a selected browser AI service
 - generate manuscript-ready computation summaries for experimental sections and supporting information
+- configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
-- launch HOMO-LUMO, ESP, NCI, QTAIM, TD-DFT, Crystal Habit, and interaction-energy calculations and visualizations.
+- launch HOMO-LUMO, ESP, NCI, ELF, QTAIM, TD-DFT, Crystal Habit, USPEX, and interaction-energy calculations and visualizations.
 
 ![Orca Input builder. Intermolecular computation section](images/wiki/orca-input_2.png)
 
@@ -1626,8 +1628,9 @@ If Windows warns about running a downloaded app, check that the file came from t
 CrystEngKit uses external chemistry programs that must be installed separately:
 
 - **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, for quantum-chemical calculations
+- Choose the ORCA version and platform build you need from the Filebase, then select its executable in the Builder. The Builder checks executable identity without pinning a version. Available methods and keywords depend on the selected build.
 - **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, from the ORCA package, for creating wavefunction files
-- **[Multiwfn](http://sobereva.com/multiwfn/)**, for ESP, NCI, and QTAIM analysis
+- **[Multiwfn](http://sobereva.com/multiwfn/)**, for ESP, NCI, ELF, and QTAIM analysis
 
 The installer does not install ORCA or Multiwfn, because they have their own official download pages and license terms. If the installer reports that one of them is missing, install it from the official source and run the installer again. On Windows, setup offers Open Babel 3.1.1 as a checked optional component for additional molecular formats and Microsoft MPI Runtime as a checked optional component for parallel ORCA calculations; either checkbox can be cleared. If MPI is skipped or cannot be installed, CrystEngKit automatically defaults generated ORCA inputs to one process.
 
@@ -1640,7 +1643,7 @@ You need:
 - **Python 3.9 or newer**
 - the Python packages listed in `requirements.txt`
 - **[Open Babel](https://openbabel.org/)** for binary CDX and additional molecular formats
-- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, and QTAIM workflow
+- **[ORCA](https://orcaforum.kofo.mpg.de/filebase/)**, **[orca_2aim](https://orcaforum.kofo.mpg.de/filebase/)**, and **[Multiwfn](http://sobereva.com/multiwfn/)** for the full ESP, NCI, ELF, and QTAIM workflow
 
 After downloading or cloning the repository, run the checker.
 
@@ -1694,13 +1697,16 @@ The Builder's top navigation changes the central workspace between:
 - **ESP map**;
 - **NCI plot**;
 - **QTAIM CP**;
+- **ELF** (Advanced interface);
 - **TD-DFT**; and
-- **Crystal Habit** (Advanced interface).
+- **Crystal Habit** (Advanced interface); and
+- **USPEX** (Advanced interface).
 
 **Basic interface** presents the everyday calculation and analysis controls:
 Input, HOMO-LUMO, ESP, NCI, and QTAIM. **Advanced interface** keeps all Basic
-controls and adds the specialist TD-DFT and Crystal Habit pages. Changing the
-interface mode does not discard loaded structures, settings, or results.
+controls and adds the specialist ELF, TD-DFT, Crystal Habit, and USPEX pages.
+Changing the interface mode does not discard loaded structures, settings, or
+results.
 
 The active
 tool is highlighted and its name is shown at the left. Tool pages remain mounted
@@ -1717,7 +1723,8 @@ the Builder without closing the active analysis page.
 Molecular graphics use native PyVista viewer windows for:
 
 - ESP;
-- NCI; and
+- NCI;
+- ELF; and
 - QTAIM.
 
 the visualization controls open in a narrow always-on-top panel beside the
@@ -1744,6 +1751,10 @@ When an external output file is loaded, the Builder extracts the Cartesian coord
 - the printed input geometry for single-point jobs.
 
 #### Edit, synchronize, save, and convert input
+
+When the file in the Builder's browser field changes, **Show input** and
+**Show summary** load that project. Summary lookup uses matching job files.
+When an ORCA output is selected, **Show input** can load its matching input.
 
 `Show input` displays the editable input text. For a loaded ORCA or Gaussian
 input, manual text edits remain authoritative while the Builder controls stay
@@ -1799,6 +1810,24 @@ Active jobs are recorded in the user configuration folder. If the Builder is clo
 Before rerunning a successfully completed job, the Builder warns that all same-basename result files may be overwritten and recommends a next unused name, such as `filename_01.inp` or `filename_02.inp`. Accepting the recommendation opens a Save As dialog prefilled with that name; ORCA starts only after the user saves the copied input under the suggested or another unused name. Choosing overwrite opens a second **ATTENTION — Are you sure?** confirmation.
 
 The Builder tries to generate `.wfn` and `.wfx` files automatically after every successful ORCA run. For older calculations, use `Generate WFN/WFX` when the matching `.out` and `.gbw` files are available.
+
+#### GFN-xTB and GFN-FF methods
+
+Check **or Native xTB** beside **Basis set** and choose a built-in ORCA 6.1
+method. The default is `Native-XTB2`. The other choices are `Native-XTB1`,
+`Native-spXTB1`, and `Native-spXTB2`. These are semiempirical electronic
+methods. Uncheck the box to return to your previous functional and basis
+settings. GFN-FF requires external xTB, so it is excluded from this selector.
+Existing inputs and manually entered external keywords still use the
+external xTB setup.
+See the [ORCA 6.1 manual](https://orca-manual.mpi-muelheim.mpg.de/contents/modelchemistries/semiempirical.html)
+for the executable setup and compatible solvent keywords.
+
+The Builder suppresses basis sets, RIJCOSX, DFT grids, and separate dispersion
+corrections for recognized xTB methods. It retains the DFT settings for when
+you switch back. Use these methods for energy or geometry optimization jobs.
+The Builder currently rejects frequency, TD-DFT, NMR, and density/ESP targets
+with these methods. PES scans and full native xTB interaction runs are unverified.
 
 #### ChemDraw CDXML/CDXM import
 
@@ -1965,7 +1994,10 @@ The solvent part is omitted for gas-phase calculations. Export dialogs suggest t
 
 ### Crystal Habit Builder
 
-Crystal Habit Builder runs a solvent-dependent crystal-morphology calculation sequence from a CIF structure. It uses CrystalClear for interaction and facet energetics, then CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulations and CGAspects for morphology inspection.
+
+
+Crystal Habit Builder a runs a solvent-dependent crystal-morphology calculation sequence from a CIF structure. It uses CrystalClear for interaction and facet energetics, then CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulations and CGAspects for morphology inspection.
+![alt text](orca_suite_advanced.png)
 
 The tool is available in the Input Builder's **Advanced** interface and reuses the CIF currently loaded in the Builder. See the [Crystal Habit Builder README](tools/crystal_habit/README.md) for setup and calculation details.
 
@@ -1973,6 +2005,19 @@ Method references:
 
 - [CrystalClear: Spackman *et al.*, *Chemical Science* 2023](https://doi.org/10.1039/D2SC06761G)
 - [CrystalGrower/CrystoGen: Hill *et al.*, *Chemical Science* 2021](https://doi.org/10.1039/D0SC05017B)
+
+### USPEX Crystal Structure Prediction
+
+<img src="images/wiki/uspex_icon.png" alt="USPEX evolutionary crystal structure prediction icon" width="240">
+
+The Advanced interface includes an embedded launcher for local USPEX 26.5
+molecular-crystal searches. It can prepare fixed-composition `INPUT.txt` jobs,
+reuse an isolated molecular geometry from the Input Builder, run MatterSim with
+optional D3 dispersion, monitor the external process, and reopen the run folder.
+A separately installed and licensed USPEX executable is required; configure its
+path in **Settings** before starting a search. Generated calculations must use a
+local run folder outside OneDrive. See the [USPEX tool README](tools/uspex/README.md)
+for the supported workflow, files, safeguards, and troubleshooting.
 
 ### HOMO-LUMO Plotter
 
@@ -2015,6 +2060,12 @@ It uses wavefunction files such as:
 - `.wfx`; or
 - `.fchk`.
 
+Click **ESP map** to check for matching density and ESP cubes. When cubes
+exist, the prompt defaults to reuse and generates only the missing cube.
+Choose **No** to regenerate both, or **Cancel** to stop. If neither exists,
+the tool generates both. The extrema panel includes a **Live Multiwfn output**
+pane that displays the engine log as it arrives.
+
 When the ESP map viewer opens, its visualization-control panel opens beside it. Use the panel to adjust:
 
 - surface;
@@ -2038,9 +2089,44 @@ Creates noncovalent-interaction surfaces[^nci] from `.wfn` or `.wfx` files. It i
 
 It can also open the NCI + QTAIM overlay viewer when matching topology files are available.
 
+NCI looks for an existing RDG and sign(λ₂)ρ cube pair before generating cubes.
+During generation, the status shows the current stage and elapsed time.
+
 The NCI viewer uses the same side-by-side control arrangement. Surface and
 molecule controls update the existing PyVista scene in real time; NCI opacity
 changes only the interaction surface, not the molecular model.
+
+### Electron Localization Function (ELF)
+
+The ELF tool generates an Electron Localization Function cube from an existing
+`.wfx` or `.wfn` wavefunction through the configured Multiwfn executable. It can
+also open an existing ELF Gaussian cube directly, without rerunning ORCA or
+Multiwfn. From the Builder, the tool adopts the matching completed-job
+wavefunction when one is available; **Generate WFN/WFX** can prepare one from a
+matching ORCA `.gbw` file. The editable wavefunction dropdown retains the seven
+most recently used existing `.wfx`/`.wfn` files for quick reuse.
+
+The dedicated native PyVista viewer provides two views of the same validated
+cube:
+
+- a 3D ELF isosurface, initially at ELF = 0.85, with adjustable isovalue and opacity;
+- a 2D slice through three distinct, noncollinear atoms entered with 1-based
+  coordinate-file indices or selected in the viewer.
+
+The 2D slice uses a fixed ELF range of 0–1. **Show slice axis box** is off by
+default to keep exported figures uncluttered. **Show atom labels** is on by
+default and displays the 1-based cube/wavefunction indices; clear it to remove
+all atom labels. **Scale text color** changes the scalar-bar title and numbers
+between white and black so they remain legible against the plotted slice.
+**Show molecule on 2D slice** can remove the molecular overlay from the slice
+without changing the 3D view. **Copy image** places the current PyVista view on
+the Windows image clipboard.
+Changing display options does not rerun Multiwfn. The displayed 3D or 2D view
+can be saved as PNG, and the validated ELF cube can be copied separately.
+
+ELF is dimensionless and normally ranges from 0 to 1. It describes localization
+within the chosen electronic-structure model; an ELF feature is not by itself a
+bond order, interaction energy, or proof of a chemical bond.
 
 ### QTAIM Critical Points Viewer
 
@@ -2053,6 +2139,10 @@ Shows these QTAIM critical points[^qtaim] from `.wfn` or `.wfx` files and Multiw
 - cage critical points.
 
 The visualization settings include separate `Strong interaction CPs` and `Weak interaction CPs` checkboxes for BCP filtering, plus `CP energy` with `kJ/mol` or `kcal/mol` labels when `CPprop.txt` provides the required values. The color swatches in the visualization settings are clickable and can be used to change CP and QTAIM bond-path colors.
+
+Use **Intermolecular BCPs / paths** and **Intramolecular BCPs / paths**
+to filter contacts independently. Use **Manual BCP management** to edit the
+BCP list or remove selected entries or an index range.
 
 QTAIM visualization controls are kept in the narrow panel beside the PyVista
 viewer. Filtering, colors, labels, sizes, and display choices update the current
@@ -2252,12 +2342,14 @@ The currently active tool is highlighted in the top panel, and its name appears 
 - `HOMO LUMO` for orbital energy diagrams and, from ORCA `.out` / `.gbw` pairs, MO surface images and contact sheets
 - `ESP map` for electrostatic-potential surfaces
 - `NCI plot` for RDG / sign(lambda2)rho noncovalent-interaction surfaces
+- `ELF` for 3D localization isosurfaces and arbitrary three-atom 2D slices
 - `QTAIM CP` for critical-point inspection
 
 These analyses require real wavefunction files such as `.wfn` or `.wfx`:
 
 - ESP;
-- NCI; and
+- NCI;
+- ELF; and
 - QTAIM.
 
 In CrystEngKit they are generated automatically by default after the ORCA job finishes. If an older project does not contain them, load or select the corresponding ORCA output and click `Generate WFN/WFX`; this uses `orca_2aim` and requires the matching `.gbw` file to be present.
@@ -2280,13 +2372,40 @@ For consistent MO surface figures, orient and zoom one saved contact-sheet tile,
 
 4. Use the viewer to check the fragment assignment.
    
-   ![Dimer fragment assignment in the structure viewer](images/wiki/orca-input_viewer_1.png)
+   ![Dimer fragment assignment in the structure viewer](images/wiki/orca-input_viewer_3.png)
 
-5. Choose whether to include relaxed binding analysis and thermodynamic terms.
+5. Choose **Geometry optimization** or **Constrain all / SP**. The two
+   **Rigid** checkboxes apply only to dimer optimization:
 
-6. Click `Run Orca` to run this dimer individually. Do not add an intermolecular workflow to the ordinary job queue. The automatic workflow evaluates the dimer, isolated monomers A and B, and both monomers in the full dimer basis before calculating the interaction terms. Let the complete workflow finish before loading the next dimer.
+   | Fragment A | Fragment B | What can move during optimization |
+   | --- | --- | --- |
+   | Unchecked | Unchecked | Both fragments can translate, rotate, and relax internally. |
+   | Checked | Unchecked | A can translate and rotate as a rigid body. B can also relax internally. |
+   | Unchecked | Checked | B can translate and rotate as a rigid body. A can also relax internally. |
+   | Checked | Checked | Both fragments can translate and rotate. Each retains its internal geometry. |
 
-7. Review the final summary. It reports the five raw electronic energies, uncorrected interaction energy, BSSE magnitude, and counterpoise-corrected interaction energy in Eh, kcal/mol, and kJ/mol. When relaxed-fragment or thermochemical analysis is enabled, the available deformation, binding, enthalpy, and Gibbs-energy terms are added. Successful terms remain in the report if a later subjob fails, together with a crash note identifying the failed subjob.
+   Rigid fragments can change their separation and orientation. The Builder
+   writes atom-level fragment labels and a `RigidFrags` directive. Assign
+   both fragments before generating the input and use an ORCA build that
+   supports the directive. **Constrain all / SP** takes precedence over
+   both checkboxes and evaluates the input geometry without moving any atom.
+
+   Relaxed binding analysis is separate from frozen-geometry interaction
+   energy. The optional ΔH and ΔG calculations are experimental and off by
+   default in Advanced mode.
+
+6. Click `Run Orca` to run this dimer individually. The workflow evaluates
+   the dimer and the two isolated monomers at the dimer geometry. For
+   compatible electronic methods, it also runs both ghost-basis monomer
+   jobs. xTB and GFN-FF skip those jobs. The monitor shows the current
+   subjob and available SCF output.
+
+7. Review the final summary for the available raw energies and the
+   frozen-geometry interaction energy, ΔE = E(AB) − E(A) − E(B).
+   When both ghost-basis jobs succeed, the summary also reports BSSE and
+   the counterpoise-corrected interaction energy. Differences are given in
+   Eh, kcal/mol, and kJ/mol. Available results remain visible if a subjob
+   fails. The summary also lists tool-use records from the output.
 
 For distinct contacts extracted from a crystal, use single-point calculations
 on the experimental geometries when the goal is to compare those observed
@@ -2507,6 +2626,20 @@ Check:
 - that Multiwfn is able to complete the QTAIM critical-point search for your structure
 - that the selected file is from a completed calculation, not a failed or unfinished job
 
+### ELF generation or viewing does not work
+
+Check:
+
+- that the selected `.wfx` or `.wfn` belongs to the intended completed job;
+- that Multiwfn is installed and selected before generating a new ELF cube;
+- that the generated cube is complete and its values are finite and within the ELF range;
+- that three distinct, noncollinear atom indices were selected for a 2D slice; and
+- that `numpy` and `pyvista` are installed for visualization.
+
+An existing valid ELF cube can be opened without ORCA or Multiwfn. If an ELF
+window was already open while the program was updated, restart CrystEngKit so
+the viewer loads the new code and controls.
+
 ### Structure preview does not open
 
 Check:
@@ -2572,6 +2705,7 @@ tools/
   NCI_QTAIM_overlay/
   qtaim-cp/
   crystal_habit/
+  uspex/
   shared/
 ```
 
@@ -2618,6 +2752,125 @@ tools/
 [^counterpoise]: Boys, S. F.; Bernardi, F. The calculation of small molecular interactions by the differences of separate total energies. Some procedures with reduced errors. *Mol. Phys.* **1970**, *19*, 553–566. https://doi.org/10.1080/00268977000101561
 
 [^begdb]: Řezáč, J.; Jurečka, P.; Riley, K. E.; Černý, J.; Valdes, H.; Pluháčková, K.; Berka, K.; Řezáč, T.; Pitoňák, M.; Vondrášek, J.; Hobza, P. *Collect. Czech. Chem. Commun.* **2008**, *73*, 1261-1270. http://dx.doi.org/10.1135/cccc20081261 ; http://cccc.uochb.cas.cz/73/10/1261/
+
+
+## Source: tools/uspex/README.md
+
+
+# USPEX Crystal Structure Prediction
+
+CrystEngKit provides an embedded launcher for local USPEX 26.5 evolutionary
+crystal-structure searches. The page is available from the Builder's
+**Advanced** interface and can reuse an isolated molecular geometry currently
+loaded in the Input Builder.
+
+<img src="../../images/wiki/uspex_icon.png" alt="USPEX evolutionary crystal structure prediction icon" width="240">
+
+USPEX is external software and is not distributed by CrystEngKit. A separately
+installed and licensed USPEX executable is required.
+
+## Scope
+
+The current integration prepares fixed-composition molecular-crystal searches
+using USPEX calculation type `310`. It supports:
+
+- one or more isolated molecular species supplied as complete XYZ frames;
+- the number of copies of each molecule per cell;
+- selected space groups from 1 through 230;
+- enthalpy or density optimization;
+- configurable initial and subsequent population sizes;
+- generation count, parallel jobs, and cores per job;
+- external pressure in GPa;
+- one to four MatterSim relaxation stages; and
+- MatterSim with optional D3 dispersion.
+
+The launcher can also run an already prepared folder containing `INPUT.txt`
+without regenerating its input.
+
+## Configure USPEX
+
+1. Open CrystEngKit **Settings**.
+2. Set **USPEX executable** to the local `uspex.exe` or `uspex` program.
+3. Save the settings.
+4. Switch to **Advanced**, then select **USPEX** on the top toolbar.
+
+CrystEngKit also searches the system `PATH` and common per-user or Program Files
+locations. The configured path takes precedence when it points to an existing
+file.
+
+## Prepare and run a search
+
+1. Choose a local **Run folder** outside OneDrive.
+2. Keep **MatterSim + D3**, choose **MatterSim**, or select
+   **Existing INPUT.txt**.
+3. For a generated job, select an isolated-molecule `.xyz` file for each
+   species and set its copies per cell. **Use Builder geometry** can reuse a
+   compatible isolated molecule already open in the Builder.
+4. Review the space groups, population, generations, parallelism, pressure,
+   relaxation stages, and optimization objective.
+5. Select **Run calculation**.
+
+A crystal CIF is not accepted as an isolated molecular input. Extract or supply
+one complete molecule as XYZ first. Every XYZ frame is validated for atom count,
+element symbols, finite coordinates, and completeness.
+
+## Files and folders
+
+For a generated calculation, the selected empty run folder receives:
+
+- `INPUT.txt` — the generated USPEX input;
+- `mol_1.xyz`, `mol_2.xyz`, and so on — one validated file per molecular
+  species; and
+- `crystengkit_uspex.log` — combined standard output and error output from the
+  external USPEX process.
+
+USPEX creates its normal result files in the same run folder. CrystEngKit does
+not rename or relocate those files. **Open run folder** opens the active or
+configured calculation directory.
+
+Generated jobs require an empty destination so existing results cannot be
+silently overwritten. The launcher rejects run folders inside personal or work
+OneDrive locations because USPEX calculations should use a local computational
+directory. Copy finished results to synchronized storage only after the run has
+stopped.
+
+## Monitoring and stopping
+
+The output panel follows `crystengkit_uspex.log` while USPEX is running. Status
+changes to **Finished**, **Failed (code)**, or **Stopped** when the process exits.
+On Windows, **Stop** terminates the USPEX process tree; on Unix-like systems it
+terminates the process group.
+
+Closing CrystEngKit while a calculation is active asks whether USPEX should be
+left running. Leaving it running preserves the external process and its log,
+but the live CrystEngKit monitor is no longer available.
+
+## Troubleshooting
+
+### USPEX executable is not found
+
+Open **Settings**, select the correct executable, and save. Confirm that the
+file exists and that your USPEX installation and license work outside
+CrystEngKit.
+
+### The run folder is rejected
+
+Choose a new empty local folder outside OneDrive. For a folder that already
+contains a hand-prepared USPEX job, select **Existing INPUT.txt** and confirm
+that `INPUT.txt` is present.
+
+### The molecular input is rejected
+
+Use a complete single-frame XYZ file whose first line equals the number of atom
+records. Coordinates must be finite numeric values and element symbols must use
+normal capitalization such as `C`, `Cl`, or `Fe`.
+
+### The calculation fails after launch
+
+Read `crystengkit_uspex.log` and the USPEX-generated output in the run folder.
+Check the external installation, license, MatterSim environment, requested
+resources, and the generated `INPUT.txt`. A successful process exit does not by
+itself establish that the predicted structures are chemically meaningful.
 
 
 ## Source: tools/TD_DFT/BUILDER_INTEGRATION.md

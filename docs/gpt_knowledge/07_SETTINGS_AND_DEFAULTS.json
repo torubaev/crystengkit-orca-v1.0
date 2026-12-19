@@ -32,6 +32,7 @@
     "ORCA": "quantum-chemical calculations",
     "orca_2aim": "WFN/WFX conversion from matching ORCA output and GBW",
     "Multiwfn": "ESP, NCI, QTAIM, and validated TD-DFT NTO analysis",
-    "orca_plot": "ORCA molecular-orbital cubes"
+    "orca_plot": "ORCA molecular-orbital cubes",
+    "USPEX": "evolutionary crystal-structure searches through the embedded Advanced launcher"
   }
 }

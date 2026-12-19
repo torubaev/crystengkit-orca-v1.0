@@ -131,6 +131,19 @@ class EmbeddedToolContractTests(unittest.TestCase):
         self.assertIn("body.columnconfigure(0, weight=2, minsize=620)", source)
         self.assertIn("body.columnconfigure(1, weight=1, minsize=320)", source)
 
+    def test_uspex_publishes_toolbar_icon_and_about_contract(self):
+        builder_source = (ROOT / "tools/Orca_input/orca_input.py").read_text(encoding="utf-8")
+        self.assertIn('USPEX_ICON_PATH = ICON_DIR / "uspex_icon.png"', builder_source)
+        self.assertIn("USPEX_ICON_PATH,\n            \"USPEX\",", builder_source)
+
+        uspex_source = (ROOT / "tools/uspex/uspex_gui.py").read_text(encoding="utf-8")
+        self.assertIn('USPEX_ICON_PATH = TOOLS_ROOT / "images" / "uspex_icon.png"', uspex_source)
+        self.assertIn("ABOUT_PURPOSE", uspex_source)
+        tree = parsed("tools/uspex/uspex_gui.py")
+        panel = next(item for item in tree.body if isinstance(item, ast.ClassDef) and item.name == "UspexPanel")
+        methods = {item.name for item in panel.body if isinstance(item, ast.FunctionDef)}
+        self.assertIn("open_about_window", methods)
+
     def test_tddft_nto_viewer_accepts_state_annotation(self):
         tree = parsed("tools/TD_DFT/td_dft_cube_viewer.py")
         viewer = next(item for item in tree.body if isinstance(item, ast.ClassDef) and item.name == "SignedCubeViewer")

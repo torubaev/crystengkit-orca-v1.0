@@ -13,5 +13,6 @@
 | queue JSON | Named Builder queue state | Contains ordinary ORCA input paths and execution status; inputs themselves remain separate files. |
 | `TDDFT_analysis/` | TD-DFT post-processing root | Shared spectra at root; selected-state artifacts under `Sn/`. |
 | project summary | Generated computational draft | Verify every setting, value, unit, sign, and claim against source input/output. |
+| USPEX run folder | `INPUT.txt`, molecular XYZ inputs, external-program log, and USPEX results | Use an empty local folder outside OneDrive for generated searches. |
 
 Associated ORCA files should normally share a basename and directory. Copying only the `.out` often makes orbital, wavefunction, cube, or NTO operations unavailable.

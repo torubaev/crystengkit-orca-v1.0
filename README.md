@@ -77,7 +77,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - generate manuscript-ready computation summaries for experimental sections and supporting information
 - configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
-- launch HOMO-LUMO, ESP, NCI, ELF, QTAIM, TD-DFT, Crystal Habit, and interaction-energy calculations and visualizations.
+- launch HOMO-LUMO, ESP, NCI, ELF, QTAIM, TD-DFT, Crystal Habit, USPEX, and interaction-energy calculations and visualizations.
 
 ![Orca Input builder. Intermolecular computation section](images/wiki/orca-input_2.png)
 
@@ -185,12 +185,14 @@ The Builder's top navigation changes the central workspace between:
 - **QTAIM CP**;
 - **ELF** (Advanced interface);
 - **TD-DFT**; and
-- **Crystal Habit** (Advanced interface).
+- **Crystal Habit** (Advanced interface); and
+- **USPEX** (Advanced interface).
 
 **Basic interface** presents the everyday calculation and analysis controls:
 Input, HOMO-LUMO, ESP, NCI, and QTAIM. **Advanced interface** keeps all Basic
-controls and adds the specialist ELF, TD-DFT, and Crystal Habit pages. Changing the
-interface mode does not discard loaded structures, settings, or results.
+controls and adds the specialist ELF, TD-DFT, Crystal Habit, and USPEX pages.
+Changing the interface mode does not discard loaded structures, settings, or
+results.
 
 The active
 tool is highlighted and its name is shown at the left. Tool pages remain mounted
@@ -489,6 +491,19 @@ Method references:
 
 - [CrystalClear: Spackman *et al.*, *Chemical Science* 2023](https://doi.org/10.1039/D2SC06761G)
 - [CrystalGrower/CrystoGen: Hill *et al.*, *Chemical Science* 2021](https://doi.org/10.1039/D0SC05017B)
+
+### USPEX Crystal Structure Prediction
+
+<img src="images/wiki/uspex_icon.png" alt="USPEX evolutionary crystal structure prediction icon" width="240">
+
+The Advanced interface includes an embedded launcher for local USPEX 26.5
+molecular-crystal searches. It can prepare fixed-composition `INPUT.txt` jobs,
+reuse an isolated molecular geometry from the Input Builder, run MatterSim with
+optional D3 dispersion, monitor the external process, and reopen the run folder.
+A separately installed and licensed USPEX executable is required; configure its
+path in **Settings** before starting a search. Generated calculations must use a
+local run folder outside OneDrive. See the [USPEX tool README](tools/uspex/README.md)
+for the supported workflow, files, safeguards, and troubleshooting.
 
 ### HOMO-LUMO Plotter
 
@@ -1176,6 +1191,7 @@ tools/
   NCI_QTAIM_overlay/
   qtaim-cp/
   crystal_habit/
+  uspex/
   shared/
 ```
 

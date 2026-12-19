@@ -10,7 +10,16 @@ import subprocess
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from shared.tk_helpers import keep_entry_end_visible
+from shared.tk_helpers import keep_entry_end_visible, load_header_icon
+
+
+TOOLS_ROOT = Path(__file__).resolve().parents[1]
+USPEX_ICON_PATH = TOOLS_ROOT / "images" / "uspex_icon.png"
+ABOUT_PURPOSE = (
+    "Prepare and run local USPEX evolutionary crystal-structure searches from "
+    "CrystEngKit. The launcher builds fixed-composition molecular-crystal inputs, "
+    "supports MatterSim with optional D3 dispersion, and monitors the external run."
+)
 
 
 def locate_uspex(configured=""):
@@ -319,6 +328,37 @@ class UspexPanel(ttk.Frame):
         return self.process is None or self.process.poll() is not None or messagebox.askyesno(
             "USPEX job running", "Close the Builder and leave USPEX running?", parent=self,
         )
+
+    def open_about_window(self):
+        win = tk.Toplevel(self)
+        win.title("About USPEX")
+        win.transient(self.winfo_toplevel())
+        box = ttk.Frame(win, padding=16)
+        box.pack(fill="both", expand=True)
+        box.columnconfigure(1, weight=1)
+
+        icon = load_header_icon(USPEX_ICON_PATH, max_size=144)
+        if icon is not None:
+            win.about_icon = icon
+            ttk.Label(box, image=icon).grid(row=0, column=0, rowspan=6, sticky="n", padx=(0, 16))
+
+        ttk.Label(box, text="USPEX Crystal Structure Prediction", font=("Segoe UI", 13, "bold")).grid(
+            row=0, column=1, sticky="w"
+        )
+        ttk.Label(box, text=ABOUT_PURPOSE, justify="left", wraplength=440).grid(
+            row=1, column=1, sticky="w", pady=(8, 0)
+        )
+        ttk.Separator(box, orient="horizontal").grid(row=2, column=1, sticky="ew", pady=(12, 8))
+        ttk.Label(box, text="External software", font=("Segoe UI", 9, "bold")).grid(
+            row=3, column=1, sticky="w"
+        )
+        ttk.Label(
+            box,
+            text="A separately installed and licensed USPEX executable is required.",
+            justify="left",
+            wraplength=440,
+        ).grid(row=4, column=1, sticky="w", pady=(3, 0))
+        ttk.Button(box, text="Close", command=win.destroy).grid(row=5, column=1, sticky="e", pady=(14, 0))
 
     def _open_folder(self):
         folder = self.job_dir or Path(self.folder.get()).expanduser()

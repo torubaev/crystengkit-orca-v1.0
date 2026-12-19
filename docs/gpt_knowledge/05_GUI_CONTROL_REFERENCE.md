@@ -3,7 +3,7 @@
 ## ORCA Input Builder
 
 - **Basic interface**: everyday Input, HOMO-LUMO, ESP/VisMap, NCI, and QTAIM controls.
-- **Advanced interface**: all Basic controls plus the specialist TD-DFT and Crystal Habit pages.
+- **Advanced interface**: all Basic controls plus the specialist ELF, TD-DFT, Crystal Habit, and USPEX pages.
 - **Browse**: load a supported structure, ORCA input, or ORCA/Gaussian output.
 - **Structure preview**: inspect imported geometry and, for dimers, fragment assignment.
 - **Calculation setup**: program, solvent, functional, basis, dispersion, charge, multiplicity, grid, and SCF options.
@@ -34,6 +34,7 @@
 - **QTAIM**: Multiwfn critical points and paths, CP filters, energy labels when available, and visualization settings.
 - **NCI + QTAIM Overlay**: combined molecule, NCI surface, critical points, and bond paths.
 - **Crystal Habit**: solvent-dependent crystal-morphology calculations from the CIF loaded in the Builder; available in the Advanced interface.
+- **USPEX**: fixed-composition molecular-crystal search preparation and monitoring for a separately installed USPEX executable; available in the Advanced interface.
 
 ## Hidden developer shortcut
 

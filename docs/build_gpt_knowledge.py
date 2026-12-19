@@ -29,12 +29,12 @@ def clean_markdown(path: Path) -> str:
         "and combined NCI + QTAIM views.",
         "The companion tools cover HOMO-LUMO diagrams and molecular-orbital surfaces, "
         "electrostatic-potential surfaces, NCI plots, QTAIM critical points and paths, "
-        "combined NCI + QTAIM views, and Crystal Habit calculations.",
+        "combined NCI + QTAIM views, Crystal Habit calculations, and USPEX searches.",
     )
     text = text.replace(
         "Launches the HOMO-LUMO, ESP, NCI, and QTAIM tools.",
-        "Launches the HOMO-LUMO, ESP, NCI, QTAIM, and Crystal Habit tools. "
-        "Crystal Habit is available in the Advanced interface.",
+        "Launches the HOMO-LUMO, ESP, NCI, QTAIM, Crystal Habit, and USPEX tools. "
+        "Crystal Habit and USPEX are available in the Advanced interface.",
     )
     return text.strip()
 
@@ -77,7 +77,13 @@ def build() -> None:
         "01_USER_MANUAL.md",
         combine(
             "CrystEngKit-ORCA user manual",
-            [MANUAL_ROOT / "intro.md", *manual_pages("manual/**/*.md"), ROOT / "README.md", *tracked_td],
+            [
+                MANUAL_ROOT / "intro.md",
+                *manual_pages("manual/**/*.md"),
+                ROOT / "README.md",
+                ROOT / "tools" / "uspex" / "README.md",
+                *tracked_td,
+            ],
             "Task and concept reference for the current CrystEngKit-ORCA interface. "
             "When duplicate statements occur, prefer the more specific tool page and the current tracked README.",
         ),
@@ -127,7 +133,7 @@ GUI_CONTROL_REFERENCE = """# GUI control reference
 ## ORCA Input Builder
 
 - **Basic interface**: everyday Input, HOMO-LUMO, ESP/VisMap, NCI, and QTAIM controls.
-- **Advanced interface**: all Basic controls plus the specialist TD-DFT and Crystal Habit pages.
+- **Advanced interface**: all Basic controls plus the specialist ELF, TD-DFT, Crystal Habit, and USPEX pages.
 - **Browse**: load a supported structure, ORCA input, or ORCA/Gaussian output.
 - **Structure preview**: inspect imported geometry and, for dimers, fragment assignment.
 - **Calculation setup**: program, solvent, functional, basis, dispersion, charge, multiplicity, grid, and SCF options.
@@ -158,6 +164,7 @@ GUI_CONTROL_REFERENCE = """# GUI control reference
 - **QTAIM**: Multiwfn critical points and paths, CP filters, energy labels when available, and visualization settings.
 - **NCI + QTAIM Overlay**: combined molecule, NCI surface, critical points, and bond paths.
 - **Crystal Habit**: solvent-dependent crystal-morphology calculations from the CIF loaded in the Builder; available in the Advanced interface.
+- **USPEX**: fixed-composition molecular-crystal search preparation and monitoring for a separately installed USPEX executable; available in the Advanced interface.
 
 ## Hidden developer shortcut
 
@@ -180,6 +187,7 @@ FILES_AND_FOLDERS = """# Files and folders reference
 | queue JSON | Named Builder queue state | Contains ordinary ORCA input paths and execution status; inputs themselves remain separate files. |
 | `TDDFT_analysis/` | TD-DFT post-processing root | Shared spectra at root; selected-state artifacts under `Sn/`. |
 | project summary | Generated computational draft | Verify every setting, value, unit, sign, and claim against source input/output. |
+| USPEX run folder | `INPUT.txt`, molecular XYZ inputs, external-program log, and USPEX results | Use an empty local folder outside OneDrive for generated searches. |
 
 Associated ORCA files should normally share a basename and directory. Copying only the `.out` often makes orbital, wavefunction, cube, or NTO operations unavailable.
 """
@@ -217,6 +225,7 @@ SETTINGS_AND_DEFAULTS = {
         "orca_2aim": "WFN/WFX conversion from matching ORCA output and GBW",
         "Multiwfn": "ESP, NCI, QTAIM, and validated TD-DFT NTO analysis",
         "orca_plot": "ORCA molecular-orbital cubes",
+        "USPEX": "evolutionary crystal-structure searches through the embedded Advanced launcher",
     },
 }
 

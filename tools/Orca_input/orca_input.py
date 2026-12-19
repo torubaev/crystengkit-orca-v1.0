@@ -1062,6 +1062,7 @@ NCI_ICON_PATH = ICON_DIR / "tr_NCI_icon.png"
 QTAIM_ICON_PATH = ICON_DIR / "qtaim.png"
 ELF_ICON_PATH = ICON_DIR / "elf_icon.png"
 CRYSTAL_HABIT_ICON_PATH = ICON_DIR / "tr_crystal_habit_icon.png"
+USPEX_ICON_PATH = ICON_DIR / "uspex_icon.png"
 BUILDER_ICON_ICO_PATH = ICON_DIR / "orca_builder.ico"
 HARTREE_TO_KCAL_MOL = 627.509474
 HARTREE_TO_KJ_MOL = 2625.49962
@@ -4581,7 +4582,14 @@ class App(tk.Tk):
             self.launch_crystal_habit,
             icon_max_size=88,
         )
-        self._add_header_image_action(header, 10, None, "USPEX", self.launch_uspex)
+        self._add_header_image_action(
+            header,
+            10,
+            USPEX_ICON_PATH,
+            "USPEX",
+            self.launch_uspex,
+            icon_max_size=88,
+        )
 
         self.workspace_host = ttk.Frame(self, style="Panel.TFrame")
         self.workspace_host.grid(row=1, column=0, sticky="nsew")
