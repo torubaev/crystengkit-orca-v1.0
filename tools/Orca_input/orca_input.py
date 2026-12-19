@@ -1060,6 +1060,7 @@ HOMO_LUMO_ICON_PATH = ICON_DIR / "tr_homo_lumo_icon.png"
 ESP_ICON_PATH = ICON_DIR / "tr_ESP_icon.png"
 NCI_ICON_PATH = ICON_DIR / "tr_NCI_icon.png"
 QTAIM_ICON_PATH = ICON_DIR / "qtaim.png"
+ELF_ICON_PATH = ICON_DIR / "elf_icon.png"
 CRYSTAL_HABIT_ICON_PATH = ICON_DIR / "tr_crystal_habit_icon.png"
 BUILDER_ICON_ICO_PATH = ICON_DIR / "orca_builder.ico"
 HARTREE_TO_KCAL_MOL = 627.509474
@@ -4570,7 +4571,7 @@ class App(tk.Tk):
         self._add_header_image_action(header, 4, ESP_ICON_PATH, "ESP map", self.launch_esp)
         self._add_header_image_action(header, 5, NCI_ICON_PATH, "NCI plot", self.launch_nci)
         self._add_header_image_action(header, 6, QTAIM_ICON_PATH, "QTAIM CP", self.launch_qtaim)
-        self._add_header_image_action(header, 7, None, "ELF", self.launch_elf)
+        self._add_header_image_action(header, 7, ELF_ICON_PATH, "ELF", self.launch_elf)
         self._add_header_image_action(header, 8, HOMO_LUMO_ICON_PATH, "TD-DFT", self.launch_td_dft)
         self._add_header_image_action(
             header,
@@ -7503,7 +7504,7 @@ class App(tk.Tk):
             wavefunction_path = None
             try:
                 out_path = self._recent_output_path()
-                wavefunction_path = self._matching_wavefunction_path(out_path)
+                wavefunction_path = self._matching_nci_input_path(out_path)
             except ValueError as exc:
                 if "No valid completed ORCA QM output" in str(exc) or "ORCA calculation did not run successfully" in str(exc):
                     raise
@@ -9887,6 +9888,29 @@ class App(tk.Tk):
             pass
 
     def _on_builder_close(self) -> None:
+        post_proc = self.post_process
+        if post_proc is not None and post_proc.poll() is None:
+            if not messagebox.askyesno(
+                "Post-processing is running",
+                "CrystEngKit is still generating analysis data with an external tool.\n\n"
+                "Close the Builder and stop the active post-processing task? Its current output may be incomplete.\n\n"
+                "Choose No to withdraw the close request and keep the workflow running.",
+                parent=self,
+            ):
+                return
+            self.post_process_stop_requested = True
+            try:
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(post_proc.pid), "/T", "/F"],
+                        check=False,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                else:
+                    post_proc.terminate()
+            except Exception:
+                pass
         proc = self.run_process
         if proc is not None and proc.poll() is None:
             if not messagebox.askyesno(
@@ -10394,9 +10418,9 @@ class App(tk.Tk):
             return
         if stopping_post_process:
             self.post_process_stop_requested = True
-            self._set_monitor_stage("Stopping WFN/WFX generation")
-            self.status.configure(text="Stopping orca_2aim...")
-            self.append_monitor("Stop requested for orca_2aim.\n")
+            self._set_monitor_stage("Stopping post-processing")
+            self.status.configure(text="Stopping post-processing...")
+            self.append_monitor("Stop requested for the active post-processing task.\n")
             return
         if self.active_queue_job is not None:
             self.queue_running = False
@@ -10649,18 +10673,40 @@ class App(tk.Tk):
             f"Script: {script}\n"
             f"Working directory: {workdir}\n"
         )
-        proc = subprocess.run(
-            command,
-            cwd=workdir,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            shell=False,
+        driver_log = Path(wavefunction_path).with_suffix("").with_name(
+            Path(wavefunction_path).stem + "_VisMap_driver.log"
         )
-        if proc.stdout:
-            self.append_monitor(proc.stdout)
+        self.post_process_stop_requested = False
+        with driver_log.open("w", encoding="utf-8", errors="replace") as output:
+            proc = subprocess.Popen(
+                command,
+                cwd=workdir,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                text=True,
+                shell=False,
+            )
+            self.post_process = proc
+            try:
+                while proc.poll() is None:
+                    self._pulse_monitor_activity()
+                    self.status.configure(text="Generating ESP/MEP cubes with Multiwfn...")
+                    # Keep Tk responsive while the isolated VisMap/Multiwfn worker runs.
+                    self.update()
+                    time.sleep(0.15)
+            finally:
+                self.post_process = None
+
+        output_text = driver_log.read_text(encoding="utf-8", errors="replace")
+        if output_text:
+            self.append_monitor(output_text)
+        if self.post_process_stop_requested:
+            self.post_process_stop_requested = False
+            raise RuntimeError("ESP/MEP cube generation was stopped by the user.")
         if proc.returncode != 0:
-            raise RuntimeError(f"ESP/MEP cube generation finished with exit code {proc.returncode}.")
+            raise RuntimeError(
+                f"ESP/MEP cube generation finished with exit code {proc.returncode}. See {driver_log}"
+            )
 
         base = str(Path(wavefunction_path).with_suffix(""))
         dens_cube = base + "_Dens.cub"
@@ -10923,6 +10969,9 @@ class App(tk.Tk):
                 try:
                     self._set_monitor_stage("Generating ESP/MEP cubes")
                     self._set_monitor_progress(78.0)
+                    append_tool_use_record(
+                        out_path, "Multiwfn", "running", purpose="ESP/MEP cube generation"
+                    )
                     self.run_esp_cube_generation(wavefunction_path)
                     append_tool_use_record(
                         out_path, "Multiwfn", "completed", purpose="ESP/MEP cube generation"

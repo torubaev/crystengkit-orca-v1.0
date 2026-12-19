@@ -112,10 +112,15 @@ def test_energy_labels_use_independent_actors_to_prevent_batch_culling():
         [(0, 0, 0), (0.01, 0, 0)],
         ["-10 kJ/mol", "-11 kJ/mol"],
         always_visible=True,
+        name="bcp_energy_labels",
     )
 
     assert len(plotter.calls) == 2
     assert all(len(points) == len(labels) == 1 for points, labels, _kwargs in plotter.calls)
+    assert [kwargs["name"] for _points, _labels, kwargs in plotter.calls] == [
+        "bcp_energy_labels_1",
+        "bcp_energy_labels_2",
+    ]
     group.SetVisibility(False)
     assert all(actor.visible is False for actor in group.actors)
 

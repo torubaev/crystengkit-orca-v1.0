@@ -21,6 +21,22 @@ def test_tool_records_round_trip_in_execution_order(tmp_path):
     assert records[-1]["status"] == "failed"
 
 
+def test_running_tool_record_is_replaced_by_terminal_state(tmp_path):
+    output = tmp_path / "job.out"
+    output.write_text("ORCA TERMINATED NORMALLY\n", encoding="utf-8")
+    append_tool_use_record(output, "ORCA", purpose="electronic-structure calculation")
+    append_tool_use_record(output, "Multiwfn", "running", purpose="ESP/MEP cube generation")
+
+    running = parse_tool_use_records(output)
+    assert [record["status"] for record in running] == ["completed", "running"]
+
+    append_tool_use_record(output, "Multiwfn", "completed", purpose="ESP/MEP cube generation")
+    completed = parse_tool_use_records(output)
+    assert len(completed) == 2
+    assert completed[1]["tool"] == "Multiwfn"
+    assert completed[1]["status"] == "completed"
+
+
 def test_report_lists_only_parsed_tool_records_in_order(tmp_path):
     output = tmp_path / "job.out"
     output.write_text("plain ORCA output\n", encoding="utf-8")

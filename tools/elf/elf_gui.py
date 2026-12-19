@@ -17,11 +17,21 @@ if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
 
 from shared.multiwfn_locator import find_multiwfn
-from shared.pyvista_window import bring_pyvista_window_to_front, save_pyvista_screenshot
+from shared.pyvista_window import (
+    bring_pyvista_window_to_front,
+    copy_pyvista_screenshot_to_clipboard,
+    save_pyvista_screenshot,
+)
+from shared.tk_helpers import load_header_icon
 from TD_DFT.td_dft_cube_viewer import _add_molecule, _grid, read_cube
 
 GRID_QUALITY = {"Low": 1, "Medium": 2, "High": 3}
 BOHR_TO_ANGSTROM = 0.529177210903
+ELF_ICON_PATH = TOOLS_ROOT / "images" / "elf_icon.png"
+ABOUT_PURPOSE = (
+    "Generate validated Electron Localization Function cubes with Multiwfn and inspect "
+    "3D isosurfaces or arbitrary three-atom 2D slices in a dedicated PyVista viewer."
+)
 
 
 def validate_elf_cube(path: Path):
@@ -69,6 +79,7 @@ class ToolPanel(ttk.Frame):
         self.atom_indices = tk.StringVar(value="")
         self.show_slice_axes = tk.BooleanVar(value=False)
         self.show_atom_labels = tk.BooleanVar(value=True)
+        self.show_slice_molecule = tk.BooleanVar(value=True)
         self.scalar_bar_text_color = tk.StringVar(value="White")
         self.status = tk.StringVar(value="Ready")
         self.recent_wavefunctions = []
@@ -82,13 +93,33 @@ class ToolPanel(ttk.Frame):
         self._selected_atoms = []
         self._last_log = ""
         self._viewer_controls = None
+        self.header_icon = None
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(4, weight=1)
+        self.rowconfigure(4 if self.embedded else 5, weight=1)
         self._build_ui()
 
     def _build_ui(self):
+        content_row = 0
+        if not self.embedded:
+            header = tk.Frame(self, bg="#1e3a5f", padx=14, pady=9)
+            header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+            header.columnconfigure(2, weight=1)
+            self.header_icon = load_header_icon(ELF_ICON_PATH, max_size=72)
+            if self.header_icon is not None:
+                tk.Label(header, image=self.header_icon, bg="#1e3a5f", bd=0,
+                         highlightthickness=0).grid(row=0, column=0, rowspan=2, padx=(0, 10))
+            tk.Label(header, text="Electron Localization Function", bg="#1e3a5f", fg="#ffffff",
+                     font=("Segoe UI", 13, "bold")).grid(row=0, column=1, sticky="w")
+            tk.Label(header, text="ELF cubes · 3D isosurfaces · 2D plane slices", bg="#1e3a5f",
+                     fg="#dbeafe", font=("Segoe UI", 9)).grid(row=1, column=1, sticky="w", pady=(2, 0))
+            about = tk.Label(header, text="About", bg="#1e3a5f", fg="#ffffff", cursor="hand2",
+                             font=("Segoe UI", 10, "bold"))
+            about.grid(row=0, column=3, rowspan=2, sticky="e", padx=(12, 0))
+            about.bind("<Button-1>", lambda _event: self.open_about_window())
+            content_row = 1
+
         source = ttk.LabelFrame(self, text="ELF source", padding=8)
-        source.grid(row=0, column=0, sticky="ew")
+        source.grid(row=content_row, column=0, sticky="ew")
         source.columnconfigure(1, weight=1)
         ttk.Label(source, text="Wavefunction").grid(row=0, column=0, sticky="w")
         source_entry = ttk.Combobox(source, textvariable=self.source, values=(), state="normal")
@@ -103,7 +134,7 @@ class ToolPanel(ttk.Frame):
         ttk.Button(source, text="Open ELF cube", command=self.open_cube).grid(row=1, column=2, pady=(6, 0))
 
         calc = ttk.LabelFrame(self, text="Calculation", padding=8)
-        calc.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        calc.grid(row=content_row + 1, column=0, sticky="ew", pady=(8, 0))
         calc.columnconfigure(1, weight=1)
         ttk.Label(calc, text="Multiwfn").grid(row=0, column=0, sticky="w")
         ttk.Entry(calc, textvariable=self.multiwfn).grid(row=0, column=1, sticky="ew", padx=6)
@@ -116,7 +147,7 @@ class ToolPanel(ttk.Frame):
         self.cancel_button.grid(row=1, column=3, padx=(6, 0), pady=(6, 0))
 
         view = ttk.LabelFrame(self, text="Visualization", padding=8)
-        view.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        view.grid(row=content_row + 2, column=0, sticky="ew", pady=(8, 0))
         ttk.Label(view, text="ELF isovalue").grid(row=0, column=0)
         ttk.Spinbox(view, from_=0.01, to=1.0, increment=0.01, textvariable=self.isovalue, width=8, command=self.refresh_view).grid(row=0, column=1, padx=5)
         ttk.Label(view, text="Opacity").grid(row=0, column=2)
@@ -126,7 +157,8 @@ class ToolPanel(ttk.Frame):
         ttk.Entry(view, textvariable=self.atom_indices, width=18).grid(row=1, column=1, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Button(view, text="2D plane slice", command=self.show_slice).grid(row=1, column=3, padx=4, pady=(6, 0))
         ttk.Button(view, text="Save PNG", command=self.save_png).grid(row=1, column=4, padx=4, pady=(6, 0))
-        ttk.Button(view, text="Save/copy cube", command=self.save_cube_copy).grid(row=1, column=5, padx=4, pady=(6, 0))
+        ttk.Button(view, text="Copy image", command=self.copy_image).grid(row=1, column=5, padx=4, pady=(6, 0))
+        ttk.Button(view, text="Save/copy cube", command=self.save_cube_copy).grid(row=1, column=6, padx=4, pady=(6, 0))
         ttk.Checkbutton(view, text="Show slice axis box", variable=self.show_slice_axes,
                         command=self.refresh_view).grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Checkbutton(view, text="Show atom labels", variable=self.show_atom_labels,
@@ -136,11 +168,34 @@ class ToolPanel(ttk.Frame):
                                    state="readonly", width=8)
         scale_color.grid(row=2, column=5, sticky="w", pady=(6, 0))
         scale_color.bind("<<ComboboxSelected>>", lambda _event: self.refresh_view())
+        ttk.Checkbutton(view, text="Show molecule on 2D slice", variable=self.show_slice_molecule,
+                        command=self.refresh_view).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        ttk.Label(self, textvariable=self.status).grid(row=3, column=0, sticky="ew", pady=(8, 4))
+        ttk.Label(self, textvariable=self.status).grid(row=content_row + 3, column=0, sticky="ew", pady=(8, 4))
         self.log = tk.Text(self, height=12, wrap="word")
-        self.log.grid(row=4, column=0, sticky="nsew")
+        self.log.grid(row=content_row + 4, column=0, sticky="nsew")
         self._remember_wavefunction(self.source.get())
+
+    def open_about_window(self):
+        win = tk.Toplevel(self)
+        win.title("About ELF")
+        win.transient(self.winfo_toplevel())
+        box = ttk.Frame(win, padding=16)
+        box.pack(fill="both", expand=True)
+        box.columnconfigure(1, weight=1)
+        icon = load_header_icon(ELF_ICON_PATH, max_size=144)
+        if icon is not None:
+            win.about_icon = icon
+            ttk.Label(box, image=icon).grid(row=0, column=0, rowspan=4, sticky="n", padx=(0, 16))
+        ttk.Label(box, text="Electron Localization Function", font=("Segoe UI", 13, "bold")).grid(
+            row=0, column=1, sticky="w"
+        )
+        ttk.Label(box, text=ABOUT_PURPOSE, justify="left", wraplength=430).grid(
+            row=1, column=1, sticky="w", pady=(8, 0)
+        )
+        ttk.Label(box, text="ELF is dimensionless and normally ranges from 0 to 1.",
+                  justify="left", wraplength=430).grid(row=2, column=1, sticky="w", pady=(8, 0))
+        ttk.Button(box, text="Close", command=win.destroy).grid(row=3, column=1, sticky="e", pady=(14, 0))
 
     def _append(self, text):
         self.log.insert("end", str(text).rstrip() + "\n")
@@ -319,15 +374,18 @@ class ToolPanel(ttk.Frame):
         ttk.Entry(frame, textvariable=self.atom_indices, width=16).grid(row=2, column=1)
         ttk.Button(frame, text="3D surface", command=self.show_3d).grid(row=3, column=0, pady=(8,0))
         ttk.Button(frame, text="2D slice", command=self.show_slice).grid(row=3, column=1, pady=(8,0))
-        ttk.Button(frame, text="Save PNG", command=self.save_png).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(5,0))
+        ttk.Button(frame, text="Save PNG", command=self.save_png).grid(row=4, column=0, sticky="ew", pady=(5,0))
+        ttk.Button(frame, text="Copy image", command=self.copy_image).grid(row=4, column=1, sticky="ew", pady=(5,0))
         ttk.Checkbutton(frame, text="Show slice axis box", variable=self.show_slice_axes,
                         command=self.refresh_view).grid(row=5, column=0, columnspan=2, sticky="w", pady=(7,0))
         ttk.Checkbutton(frame, text="Show atom labels", variable=self.show_atom_labels,
                         command=self.refresh_view).grid(row=6, column=0, columnspan=2, sticky="w")
-        ttk.Label(frame, text="Scale text color").grid(row=7, column=0, sticky="w", pady=(5,0))
+        ttk.Checkbutton(frame, text="Show molecule on 2D slice", variable=self.show_slice_molecule,
+                        command=self.refresh_view).grid(row=7, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="Scale text color").grid(row=8, column=0, sticky="w", pady=(5,0))
         scale_color = ttk.Combobox(frame, textvariable=self.scalar_bar_text_color,
                                    values=("White", "Black"), state="readonly", width=8)
-        scale_color.grid(row=7, column=1, sticky="w", pady=(5,0))
+        scale_color.grid(row=8, column=1, sticky="w", pady=(5,0))
         scale_color.bind("<<ComboboxSelected>>", lambda _event: self.refresh_view())
 
     def show_3d(self):
@@ -367,8 +425,9 @@ class ToolPanel(ttk.Frame):
         slice_opacity = float(self.opacity.get())
         plotter.add_mesh(sliced, scalars="values", cmap="viridis", clim=(0.0,1.0), opacity=slice_opacity,
                          scalar_bar_args={"title":"ELF (0–1)", "color":self.scalar_bar_text_color.get().lower()})
-        _add_molecule(plotter, self._cube, True, self.show_atom_labels.get())
-        plotter.add_points(coords, color="#ff00ff", point_size=18, render_points_as_spheres=True)
+        if self.show_slice_molecule.get():
+            _add_molecule(plotter, self._cube, True, self.show_atom_labels.get())
+            plotter.add_points(coords, color="#ff00ff", point_size=18, render_points_as_spheres=True)
         plotter.add_text("ELF plane slice · axes in Å", position="upper_left", color="black", font_size=14)
         if self.show_slice_axes.get():
             plotter.show_grid(xtitle="X (Å)", ytitle="Y (Å)", ztitle="Z (Å)")
@@ -397,6 +456,15 @@ class ToolPanel(ttk.Frame):
         path = filedialog.asksaveasfilename(parent=self, defaultextension=".png", filetypes=[("PNG image", "*.png")])
         if path: save_pyvista_screenshot(self._plotter, path, "white")
 
+    def copy_image(self):
+        if self._plotter is None or bool(getattr(self._plotter, "_closed", False)):
+            messagebox.showerror("Copy image", "Open a 3D surface or 2D slice first.", parent=self); return
+        try:
+            copy_pyvista_screenshot_to_clipboard(self._plotter)
+            self.status.set("Current ELF view copied to the clipboard")
+        except Exception as exc:
+            messagebox.showerror("Copy image", str(exc), parent=self)
+
     def save_cube_copy(self):
         src = Path(self.cube_path.get().strip())
         if not src.is_file(): messagebox.showerror("Save cube", "No ELF cube is loaded.", parent=self); return
@@ -407,6 +475,7 @@ class ToolPanel(ttk.Frame):
         return {"source":self.source.get(), "cube":self.cube_path.get(), "quality":self.quality.get(),
                 "isovalue":self.isovalue.get(), "opacity":self.opacity.get(), "atoms":self.atom_indices.get(),
                 "show_slice_axes":self.show_slice_axes.get(), "show_atom_labels":self.show_atom_labels.get(),
+                "show_slice_molecule":self.show_slice_molecule.get(),
                 "scalar_bar_text_color":self.scalar_bar_text_color.get(),
                 "recent_wavefunctions":list(self.recent_wavefunctions),
                 "manual_source":self._manual_source}
@@ -418,7 +487,8 @@ class ToolPanel(ttk.Frame):
             if key in state:
                 try: variable.set(float(state[key]))
                 except (TypeError,ValueError): pass
-        for key, variable in (("show_slice_axes", self.show_slice_axes), ("show_atom_labels", self.show_atom_labels)):
+        for key, variable in (("show_slice_axes", self.show_slice_axes), ("show_atom_labels", self.show_atom_labels),
+                              ("show_slice_molecule", self.show_slice_molecule)):
             if key in state: variable.set(bool(state[key]))
         if state.get("scalar_bar_text_color") in {"White", "Black"}:
             self.scalar_bar_text_color.set(state["scalar_bar_text_color"])

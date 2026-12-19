@@ -54,8 +54,14 @@ def append_tool_use_record(output_path: str, tool: str, status: str = "completed
 
 
 def parse_tool_use_records(output_path: str) -> List[Dict[str, object]]:
-    """Read tool records in execution order, ignoring malformed marker lines."""
+    """Read the latest state of each tool invocation in execution order.
+
+    A long-running stage may append a ``running`` record and later append its
+    terminal state. Records with the same tool and purpose describe that same
+    invocation; update it in place so reports do not show duplicate stages.
+    """
     records: List[Dict[str, object]] = []
+    positions: Dict[Tuple[str, str], int] = {}
     text = Path(output_path).read_text(encoding="utf-8", errors="replace")
     for line in text.splitlines():
         if not line.startswith(TOOL_USE_PREFIX):
@@ -65,7 +71,12 @@ def parse_tool_use_records(output_path: str) -> List[Dict[str, object]]:
         except (TypeError, ValueError, json.JSONDecodeError):
             continue
         if isinstance(value, dict) and value.get("tool"):
-            records.append(value)
+            key = (str(value.get("tool")), str(value.get("purpose", "")))
+            if key in positions:
+                records[positions[key]] = value
+            else:
+                positions[key] = len(records)
+                records.append(value)
     return records
 
 

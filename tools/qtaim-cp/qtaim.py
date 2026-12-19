@@ -370,8 +370,14 @@ class PointLabelActorGroup:
 def add_independent_point_labels(plotter, points, labels, **kwargs):
     """Render one label per actor so VTK cannot cull sibling CP labels."""
     actors = []
-    for point, label in zip(points, labels):
-        actor = plotter.add_point_labels([point], [label], **kwargs)
+    base_name = kwargs.pop("name", None)
+    for index, (point, label) in enumerate(zip(points, labels), start=1):
+        label_kwargs = dict(kwargs)
+        if base_name:
+            # PyVista treats actor names as replacement keys.  Reusing the
+            # same name here would silently remove all but the final label.
+            label_kwargs["name"] = f"{base_name}_{index}"
+        actor = plotter.add_point_labels([point], [label], **label_kwargs)
         force_place_all_point_labels(actor)
         actors.append(actor)
     return PointLabelActorGroup(actors)

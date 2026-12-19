@@ -39,11 +39,14 @@ panel.
 - **Show slice axis box** is off by default.
 - **Show atom labels** is on by default; clearing it removes all atom labels in
   both visualization modes.
+- **Show molecule on 2D slice** is on by default and can be cleared to display
+  only the scalar slice. It does not affect the 3D molecular overlay.
 - **Scale text color** selects white or black scalar-bar title and numbers.
 - Duplicate or nearly collinear atom selections are rejected. For a nearly
   linear contact, select the two contact atoms and a nearby off-axis atom.
 
-The active view can be saved as PNG. The validated ELF cube can also be copied
+The active view can be saved as PNG or copied to the Windows image clipboard.
+The validated ELF cube can also be copied
 to another location. Display-only changes never rerun Multiwfn.
 
 ## Interpretation note

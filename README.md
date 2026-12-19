@@ -589,6 +589,9 @@ default to keep exported figures uncluttered. **Show atom labels** is on by
 default and displays the 1-based cube/wavefunction indices; clear it to remove
 all atom labels. **Scale text color** changes the scalar-bar title and numbers
 between white and black so they remain legible against the plotted slice.
+**Show molecule on 2D slice** can remove the molecular overlay from the slice
+without changing the 3D view. **Copy image** places the current PyVista view on
+the Windows image clipboard.
 Changing display options does not rerun Multiwfn. The displayed 3D or 2D view
 can be saved as PNG, and the validated ELF cube can be copied separately.
 
