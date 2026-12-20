@@ -1589,7 +1589,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - organize saved ORCA inputs into named, persistent job queues and run them sequentially
 - prepare a privacy-redacted ORCA-progress prompt for a selected browser AI service
 - generate manuscript-ready computation summaries for experimental sections and supporting information
-- configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1;
+- configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1 or newer;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
 - launch HOMO-LUMO, ESP, NCI, ELF, QTAIM, TD-DFT, Crystal Habit, USPEX, and interaction-energy calculations and visualizations.
 
@@ -1813,8 +1813,10 @@ The Builder tries to generate `.wfn` and `.wfx` files automatically after every 
 
 #### GFN-xTB and GFN-FF methods
 
-Check **or Native xTB** beside **Basis set** and choose a built-in ORCA 6.1
-method. The default is `Native-XTB2`. The other choices are `Native-XTB1`,
+The Builder's native xTB selector is supported only with **ORCA 6.1 or newer**;
+earlier ORCA releases do not provide these native methods. Check **or Native
+xTB** beside **Basis set** and choose a built-in method. The default is
+`Native-XTB2`. The other choices are `Native-XTB1`,
 `Native-spXTB1`, and `Native-spXTB2`. These are semiempirical electronic
 methods. Uncheck the box to return to your previous functional and basis
 settings. GFN-FF requires external xTB, so it is excluded from this selector.
