@@ -4214,6 +4214,7 @@ class App(tk.Tk):
 
         self.interaction_relax_var = tk.BooleanVar(value=False)
         self.interaction_relax_var.trace_add("write", lambda *args: self._update_interaction_section())
+        self.reuse_monomer_a_var = tk.BooleanVar(value=False)
         self.interaction_thermo_var = tk.BooleanVar(value=False)
         self.interaction_thermo_var.trace_add("write", lambda *args: self._update_interaction_section())
         self.frag_a_charge_var = tk.StringVar(value="0")
@@ -4843,9 +4844,20 @@ class App(tk.Tk):
         thermo_button.grid(row=0, column=0, sticky="w")
         thermo_info = InfoIcon(self.interaction_thermo_row, "Experimental: creates separate optimized dimer and monomer frequency jobs for Delta H and G. The current implementation is synchronous and may be slow or unresponsive. Validate all results independently.")
         thermo_info.grid(row=0, column=1, padx=(5, 0))
+        reuse_row = ttk.Frame(self.interaction_box)
+        reuse_row.grid(row=9, column=0, columnspan=4, sticky="w", pady=(2, 0))
+        ttk.Checkbutton(
+            reuse_row, text="Reuse isolated monomer A energy for B",
+            variable=self.reuse_monomer_a_var,
+        ).grid(row=0, column=0, sticky="w")
+        InfoIcon(
+            reuse_row,
+            "Requires matching frozen geometries, atom order, charge, and multiplicity. "
+            "Both counterpoise jobs and any relaxed monomer jobs are still generated.",
+        ).grid(row=0, column=1, padx=(5, 0))
         self._set_builder_ui_level(self.builder_ui_level_var.get())
-        ttk.Button(self.interaction_box, text="Generate interaction job folders", command=self.generate_interaction_jobs).grid(row=9, column=0, columnspan=4, sticky="ew", pady=(7, 0))
-        ttk.Label(self.interaction_box, textvariable=self.fragment_status_var, wraplength=380, justify="left").grid(row=10, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Button(self.interaction_box, text="Generate interaction job folders", command=self.generate_interaction_jobs).grid(row=10, column=0, columnspan=4, sticky="ew", pady=(7, 0))
+        ttk.Label(self.interaction_box, textvariable=self.fragment_status_var, wraplength=380, justify="left").grid(row=11, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
         method_settings = [
             (self.basis_combo, self.basis_var, "", "xTB uses a built-in basis for its parametrized method."),
@@ -7739,6 +7751,7 @@ class App(tk.Tk):
             "job_interaction": bool(self.job_interaction_var.get()),
             "interaction_relaxation": bool(self.interaction_relax_var.get()),
             "interaction_thermo": bool(self.interaction_thermo_var.get()),
+            "reuse_monomer_a": bool(self.reuse_monomer_a_var.get()),
             "rigid_fragments": rigid,
             "rigid_fragment_groups": groups,
             "freeze_heavy": freeze_heavy,
@@ -7774,6 +7787,7 @@ class App(tk.Tk):
         self.frag_a_mult_var.set("1")
         self.frag_b_charge_var.set("0")
         self.frag_b_mult_var.set("1")
+        self.reuse_monomer_a_var.set(False)
         self._update_fragment_summary()
         overall = int(self.charge_var.get())
         if overall:
@@ -7871,6 +7885,11 @@ class App(tk.Tk):
         errors.extend(validate_charge_multiplicity_parity("Dimer", dimer_e, dimer_mult))
         errors.extend(validate_charge_multiplicity_parity("Fragment A", a_e, a_mult))
         errors.extend(validate_charge_multiplicity_parity("Fragment B", b_e, b_mult))
+
+        if data.get("reuse_monomer_a") and not errors:
+            reuse_error = self._monomer_reuse_error(structure, a_charge, a_mult, b_charge, b_mult)
+            if reuse_error:
+                errors.append(reuse_error)
 
         spin_warning = spin_coupling_warning(dimer_mult, a_mult, b_mult)
         if spin_warning:
@@ -8060,6 +8079,30 @@ class App(tk.Tk):
         local["job_sp"] = True
         return generate_orca(local, structure, solvent)
 
+    def _monomer_reuse_error(self, structure, a_charge, a_mult, b_charge, b_mult):
+        if (a_charge, a_mult) != (b_charge, b_mult):
+            return "Reusing monomer A requires identical fragment charges and multiplicities."
+        atoms_a = [structure.atoms[i] for i in self.fragment_a_indices]
+        atoms_b = [structure.atoms[i] for i in self.fragment_b_indices]
+        if not atoms_a or [atom[0] for atom in atoms_a] != [atom[0] for atom in atoms_b]:
+            return "Reusing monomer A requires matching elements in the same atom order."
+        if np is None:
+            return "NumPy is required to verify monomer geometry before reusing monomer A."
+        coords_a = np.array([atom[1:4] for atom in atoms_a], dtype=float)
+        coords_b = np.array([atom[1:4] for atom in atoms_b], dtype=float)
+        if not (np.isfinite(coords_a).all() and np.isfinite(coords_b).all()):
+            return "Reusing monomer A requires finite coordinates for both fragments."
+        coords_a -= coords_a.mean(axis=0)
+        coords_b -= coords_b.mean(axis=0)
+        left, _, right = np.linalg.svd(coords_a.T @ coords_b)
+        # Use a proper rotation so that mirrored conformations do not match.
+        if np.linalg.det(left @ right) < 0:
+            left[:, -1] *= -1
+        errors = np.linalg.norm(coords_a @ left @ right - coords_b, axis=1)
+        if errors.max() > 1e-4:
+            return "Reusing monomer A requires matching frozen geometries (within 0.0001 Å after alignment)."
+        return None
+
     def _build_interaction_job_specs(self, data: Dict, structure: Structure, solvent: Optional[Dict[str, str]], a_charge: int, a_mult: int, b_charge: int, b_mult: int, include_dimer: bool = True, include_cp: bool = True, include_relax: bool = False, include_thermo: bool = False) -> List[Dict[str, str]]:
         specs: List[Dict[str, str]] = []
         all_indices = list(range(len(structure.atoms)))
@@ -8067,7 +8110,8 @@ class App(tk.Tk):
             dimer_structure = subset_structure(structure, all_indices)
             specs.append({"name": "dimer", "text": self._build_orca_input_for_structure(data, dimer_structure, int(data["charge"]), int(data["multiplicity"]), solvent)})
         specs.append({"name": "monomer_A", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_a_indices), a_charge, a_mult, solvent)})
-        specs.append({"name": "monomer_B", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_b_indices), b_charge, b_mult, solvent)})
+        if not data.get("reuse_monomer_a"):
+            specs.append({"name": "monomer_B", "text": self._build_orca_input_for_structure(data, subset_structure(structure, self.fragment_b_indices), b_charge, b_mult, solvent)})
         if include_cp and not is_orca_xtb(data["functional"]):
             a_cp_structure = subset_structure(structure, all_indices, ghost_indices=self.fragment_b_indices)
             b_cp_structure = subset_structure(structure, all_indices, ghost_indices=self.fragment_a_indices)
@@ -8542,7 +8586,8 @@ class App(tk.Tk):
         labels = {
             "dimer": "Raw dimer electronic energy",
             "monomer_A_frozen": "Raw monomer A electronic energy",
-            "monomer_B_frozen": "Raw monomer B electronic energy",
+            "monomer_B_frozen": ("Monomer B electronic energy (reused from A)"
+                                 if summary.get("reuse_monomer_a") else "Raw monomer B electronic energy"),
             "monomer_A_in_AB_basis": "Raw monomer A energy in the full dimer basis",
             "monomer_B_in_AB_basis": "Raw monomer B energy in the full dimer basis",
             "interaction_uncorrected": "Uncorrected interaction energy",
@@ -8712,7 +8757,15 @@ class App(tk.Tk):
             "dimer": {"output": dimer_out_path, **self._parse_orca_energy_terms(dimer_out_path)}
         }
         failed_jobs: List[Dict[str, str]] = []
-        for name in ("monomer_A", "monomer_B", "A_in_AB_basis", "B_in_AB_basis"):
+        metadata_path = root / "fragment_definition.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.is_file() else {}
+        reuse_monomer_a = metadata.get("reuse_monomer_a") is True
+        names = ("monomer_A", "monomer_B", "A_in_AB_basis", "B_in_AB_basis")
+        if metadata.get("jobs"):
+            names = tuple(name for name in names if name in metadata["jobs"])
+        for name in names:
+            if reuse_monomer_a and name == "monomer_B":
+                continue
             job_dir = root / name
             outputs = sorted(job_dir.glob("*.out")) if job_dir.is_dir() else []
             if not outputs:
@@ -8727,8 +8780,8 @@ class App(tk.Tk):
                 failed_jobs.append({"name": name, "error": str(exc)})
             results[name] = {"output": str(output), **terms}
         return self._compute_interaction_summary(
-            results, dimer_out_path, dimer_out_path, False, True, False,
-            failed_jobs=failed_jobs,
+            results, dimer_out_path, dimer_out_path, False, "A_in_AB_basis" in names, False,
+            failed_jobs=failed_jobs, reuse_monomer_a=reuse_monomer_a,
         )
 
     def _run_orca_subjob(self, inp_path: Path, orca_path: str) -> str:
@@ -8809,7 +8862,7 @@ class App(tk.Tk):
             raise ValueError("\n".join(errors))
         return warnings
 
-    def _compute_interaction_summary(self, results: Dict[str, Dict[str, Optional[float]]], dimer_out_path: str, geometry_source: str, interaction_relax: bool, include_cp: bool, dimer_optimized: bool, failed_jobs: Optional[List[Dict[str, str]]] = None) -> Dict[str, object]:
+    def _compute_interaction_summary(self, results: Dict[str, Dict[str, Optional[float]]], dimer_out_path: str, geometry_source: str, interaction_relax: bool, include_cp: bool, dimer_optimized: bool, failed_jobs: Optional[List[Dict[str, str]]] = None, reuse_monomer_a: bool = False) -> Dict[str, object]:
         summary: Dict[str, object] = {
             "dimer_output": dimer_out_path,
             "geometry_source": geometry_source,
@@ -8830,7 +8883,9 @@ class App(tk.Tk):
 
         e_dimer = results.get("dimer", {}).get("electronic")
         e_a = results.get("monomer_A", {}).get("electronic")
-        e_b = results.get("monomer_B", {}).get("electronic")
+        e_b = e_a if reuse_monomer_a else results.get("monomer_B", {}).get("electronic")
+        if reuse_monomer_a:
+            summary["reuse_monomer_a"] = True
         summary["electronic_hartree"].update({
             "dimer": e_dimer,
             "monomer_A_frozen": e_a,
@@ -9001,6 +9056,7 @@ class App(tk.Tk):
             not is_orca_xtb(data["functional"]),
             bool(context.get("dimer_optimized")),
             failed_jobs=failed_jobs,
+            reuse_monomer_a=bool(data.get("reuse_monomer_a")),
         )
         if summary.get("electronic_hartree", {}).get("interaction_cp_corrected") is not None:
             val = summary["electronic_kcal_mol"]["interaction_cp_corrected"]
@@ -9091,6 +9147,7 @@ class App(tk.Tk):
                 "fragment_A_formula": formula_for_indices(structure, self.fragment_a_indices),
                 "fragment_B_formula": formula_for_indices(structure, self.fragment_b_indices),
                 "jobs": [spec["name"] for spec in specs],
+                "reuse_monomer_a": bool(data.get("reuse_monomer_a")),
             }
             (root / "fragment_definition.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -9798,6 +9855,7 @@ class App(tk.Tk):
         data["job_interaction"] = interaction_enabled
         data["interaction_relaxation"] = interaction_relax
         data["interaction_thermo"] = interaction_thermo
+        data["reuse_monomer_a"] = interaction_enabled and bool(self.reuse_monomer_a_var.get())
         context = {
             "interaction_enabled": interaction_enabled,
             "interaction_relax": interaction_relax,

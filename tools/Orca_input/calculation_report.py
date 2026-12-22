@@ -279,7 +279,8 @@ def render_interaction_report(summary: Mapping) -> List[str]:
     raw_labels = {
         "dimer": "Raw dimer electronic energy",
         "monomer_A_frozen": "Raw monomer A electronic energy",
-        "monomer_B_frozen": "Raw monomer B electronic energy",
+        "monomer_B_frozen": ("Monomer B electronic energy (reused from A)"
+                             if summary.get("reuse_monomer_a") else "Raw monomer B electronic energy"),
         "monomer_A_in_AB_basis": "Raw monomer A energy in the full dimer basis",
         "monomer_B_in_AB_basis": "Raw monomer B energy in the full dimer basis",
     }
