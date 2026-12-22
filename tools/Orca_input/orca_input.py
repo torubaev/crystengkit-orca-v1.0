@@ -6367,7 +6367,7 @@ class App(tk.Tk):
                 self._sync_charge_multiplicity_from_orca_input(self.current_input_path)
             if source_changed:
                 self._reset_interaction_fragments_for_new_structure()
-                if self.run_process is None:
+                if self.run_process is None and self.post_process is None:
                     self.clear_monitor()
             self.last_output_path = (
                 p if result.source_format == "ORCA output"
@@ -9795,6 +9795,9 @@ class App(tk.Tk):
 
     def run_orca(self):
         """Run only the input currently selected in the Builder."""
+        if self.run_process is not None or self.post_process is not None:
+            messagebox.showinfo("ORCA workflow running", "Wait for the active calculation or post-processing to finish.", parent=self)
+            return
         try:
             self.auto_open_output_var.set(True)
             if self.program_var.get() != "ORCA":
@@ -9815,6 +9818,9 @@ class App(tk.Tk):
 
     def run_job_queue(self):
         """Start pending jobs only when the user explicitly requests the queue."""
+        if self.run_process is not None or self.post_process is not None:
+            messagebox.showinfo("ORCA workflow running", "Wait for the active calculation or post-processing to finish.", parent=self)
+            return
         try:
             if self.run_process and self.run_process.poll() is None:
                 raise ValueError("An ORCA run is already in progress.")
@@ -10052,7 +10058,7 @@ class App(tk.Tk):
         self.monitor_started_at = float(state.get("started_at") or time.time())
         self.monitor_offset = max(0, Path(out_path).stat().st_size - 250000)
         context = dict(state.get("context") or {})
-        context.update({"input_path": inp_path, "orca_path": orca_path, "reconnected": True})
+        context.update({"input_path": inp_path, "output_path": out_path, "orca_path": orca_path, "reconnected": True})
         self.active_run_context = context
         self.queue_running = False
         self.active_queue_job = None
@@ -10186,6 +10192,8 @@ class App(tk.Tk):
         *,
         recalculation_requested: bool = False,
     ) -> bool:
+        if self.run_process is not None or self.post_process is not None:
+            raise RuntimeError("Wait for the active calculation or post-processing to finish.")
         if not os.path.isfile(inp_path):
             raise FileNotFoundError(f"ORCA input file was not found: {inp_path}")
         if Path(inp_path).suffix.lower() != ".inp":
@@ -10204,7 +10212,7 @@ class App(tk.Tk):
         self.last_output_path = out_path
         args = [orca_path, os.path.basename(inp_path)]
         workdir = os.path.dirname(inp_path) or os.getcwd()
-        self.active_run_context = context
+        self.active_run_context = context = dict(context, output_path=out_path)
         interaction_warnings = []
         if context.get("interaction_enabled"):
             interaction_warnings = self._preflight_interaction_context(context)
@@ -10310,7 +10318,7 @@ class App(tk.Tk):
 
     def poll_job_monitor(self):
         self.monitor_job_id = None
-        out_path = self.last_output_path
+        out_path = (self.active_run_context or {}).get("output_path")
         read_more_soon = False
         if out_path and os.path.isfile(out_path):
             try:
@@ -10568,8 +10576,8 @@ class App(tk.Tk):
         self._set_monitor_stage("Summary shown")
         self.status.configure(text=f"Summary shown: {summary_path}")
 
-    def _find_orca_2aim(self) -> str:
-        orca_path = self.orca_path_var.get().strip().strip('"')
+    def _find_orca_2aim(self, orca_path: str) -> str:
+        orca_path = orca_path.strip().strip('"')
         candidates: List[str] = []
         if orca_path:
             orca_dir = os.path.dirname(orca_path)
@@ -10582,14 +10590,11 @@ class App(tk.Tk):
                 return candidate
         raise FileNotFoundError("orca_2aim was not found in the same folder as the ORCA executable.")
 
-    def run_orca_2aim(self, out_path: str) -> str:
-        if self.program_var.get() != "ORCA":
-            self.append_monitor("WFN/WFX generation was requested, but the selected program is not ORCA.\n")
-            return ""
+    def run_orca_2aim(self, out_path: str, orca_path: str) -> str:
         gbw_path = str(Path(out_path).with_suffix(".gbw"))
         if not os.path.isfile(gbw_path):
             raise FileNotFoundError(f"GBW file was not found: {gbw_path}")
-        orca_2aim_path = self._find_orca_2aim()
+        orca_2aim_path = self._find_orca_2aim(orca_path)
         base_name = Path(gbw_path).stem
         workdir = str(Path(gbw_path).parent)
         self.append_monitor(
@@ -10677,6 +10682,9 @@ class App(tk.Tk):
         return wfn_path
 
     def generate_wavefunction_files(self):
+        if self.run_process is not None or self.post_process is not None:
+            messagebox.showinfo("ORCA workflow running", "Wait for the active calculation or post-processing to finish.", parent=self)
+            return
         try:
             out_path = self._available_output_path()
         except Exception as exc:
@@ -10698,7 +10706,7 @@ class App(tk.Tk):
             self.status.configure(text=f"Generating WFN/WFX from {out_path}")
             self.append_monitor(f"\nManual WFN/WFX generation requested for:\n{out_path}\n")
             self._set_monitor_progress(25.0)
-            wavefunction_path = self.run_orca_2aim(out_path)
+            wavefunction_path = self.run_orca_2aim(out_path, self.orca_path_var.get())
             self._set_monitor_progress(100.0)
             fchk_path = str(Path(out_path).with_suffix(".fchk"))
             fchk_note = f"\nExisting FCHK: {fchk_path}" if os.path.isfile(fchk_path) else "\nFCHK was not generated; ORCA/orca_2aim normally produces WFN/WFX, not Gaussian FCHK."
@@ -10715,9 +10723,9 @@ class App(tk.Tk):
             self.status.configure(text=f"WFN/WFX generation failed: {exc}")
             messagebox.showerror("Generate WFN/WFX error", str(exc))
 
-    def run_esp_cube_generation(self, wavefunction_path: str):
+    def run_esp_cube_generation(self, out_path: str, wavefunction_path: str):
         if not wavefunction_path:
-            wavefunction_path = self._matching_wavefunction_path(self.last_output_path)
+            wavefunction_path = self._matching_wavefunction_path(out_path)
         script = Path(self.esp_script_var.get().strip().strip('"'))
         if not script.is_file():
             raise FileNotFoundError(f"ESP script was not found: {script}")
@@ -11014,7 +11022,7 @@ class App(tk.Tk):
                 try:
                     self._set_monitor_stage("Generating WFN/WFX")
                     self._set_monitor_progress(70.0)
-                    wavefunction_path = self.run_orca_2aim(out_path)
+                    wavefunction_path = self.run_orca_2aim(out_path, context.get("orca_path", ""))
                     append_tool_use_record(
                         out_path, "orca_2aim", "completed", purpose="WFN/WFX generation"
                     )
@@ -11038,7 +11046,7 @@ class App(tk.Tk):
                     append_tool_use_record(
                         out_path, "Multiwfn", "running", purpose="ESP/MEP cube generation"
                     )
-                    self.run_esp_cube_generation(wavefunction_path)
+                    self.run_esp_cube_generation(out_path, wavefunction_path)
                     append_tool_use_record(
                         out_path, "Multiwfn", "completed", purpose="ESP/MEP cube generation"
                     )
