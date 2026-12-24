@@ -317,6 +317,20 @@ you switch back. Use these methods for energy or geometry optimization jobs.
 The Builder currently rejects frequency, TD-DFT, NMR, and density/ESP targets
 with these methods. PES scans and full native xTB interaction runs are unverified.
 
+#### Native xTB pre-optimization before DFT
+
+Set **Pre-optimization** above **Calculation Setup** to a native xTB method, then
+choose the DFT method and job type as usual. The default is **None**. This
+workflow requires ORCA 6.1 or newer and a single ORCA input with an inline XYZ
+block. It runs from **Run ORCA**.
+
+The Builder first optimizes all atoms with the selected native xTB method. After
+convergence, it writes a separate input for the main calculation using the
+optimized coordinates and the original DFT settings. Choose a DFT single point
+to evaluate those coordinates as-is, or a DFT optimization to relax them
+further. If the pre-optimization fails or does not converge, the main
+calculation does not start. The original input is preserved.
+
 #### ChemDraw CDXML/CDXM import
 
 The Builder natively reads ChemDraw .CDXML files. The structure must be

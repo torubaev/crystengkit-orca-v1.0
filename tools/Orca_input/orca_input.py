@@ -12,6 +12,8 @@ import re
 import signal
 import shutil
 import subprocess
+import uuid
+from functools import lru_cache
 import sys
 import tempfile
 import threading
@@ -1171,6 +1173,36 @@ def validate_orca_qm_executable(path: str, timeout: float = 5.0) -> Tuple[bool, 
     return False, "could not verify ORCA quantum-chemistry identity"
 
 
+def native_xtb_version_error(executable: str) -> str:
+    candidate = Path(executable.strip().strip('"')).expanduser()
+    try:
+        if not candidate.is_file():
+            return ""
+        candidate = candidate.resolve()
+        return _native_xtb_version_error(str(candidate), candidate.stat().st_mtime_ns)
+    except OSError:
+        return ""
+
+
+@lru_cache(maxsize=16)
+def _native_xtb_version_error(path: str, _modified_ns: int) -> str:
+    try:
+        result = subprocess.run(
+            [path, "--version"], cwd=str(Path(path).parent),
+            env=subprocess_env_with_executable_dir(path),
+            capture_output=True, text=True, errors="replace", timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    match = re.search(
+        r"\b(?:Program Version|ORCA Version)\s*[:=]?\s*(\d+)\.(\d+)(?:\.(\d+))?",
+        f"{result.stdout}\n{result.stderr}", re.IGNORECASE,
+    )
+    if match and (int(match[1]), int(match[2])) < (6, 1):
+        return f"Native xTB requires ORCA 6.1 or newer. Configured version: {match[0].split()[-1]}."
+    return ""
+
+
 def active_interpreter_dependency_report() -> Tuple[List[str], str]:
     checks = [
         ("numpy", "numpy"),
@@ -1643,10 +1675,14 @@ def is_orca_xtb(method: str) -> bool:
                for token in method.split())
 
 
-def automatic_wfn_wfx_requested(data: Optional[Dict]) -> bool:
+def automatic_wfn_wfx_requested(data: Optional[Dict], enabled: bool = True) -> bool:
     """Return whether this run explicitly requested automatic wavefunction export."""
     settings = data or {}
-    return bool(settings.get("job_wfn_wfx") or settings.get("job_esp_mep"))
+    return (
+        settings.get("program", "ORCA") == "ORCA"
+        and not is_orca_xtb(str(settings.get("functional", "")))
+        and (enabled or bool(settings.get("job_esp_mep")))
+    )
 
 
 ORCA_FUNCTIONALS = sorted({
@@ -4187,7 +4223,7 @@ class App(tk.Tk):
         self.force_field_enabled_var = tk.BooleanVar(value=False)
         self.force_field_var = tk.StringVar(value="Native-XTB2")
         self.basis_var = tk.StringVar(value="def2-SVP")
-        self.dispersion_var = tk.StringVar(value="")
+        self.dispersion_var = tk.StringVar(value="D3BJ")
         self.solvent_var = tk.StringVar(value="")
         self.charge_var = tk.IntVar(value=0)
         self.mult_var = tk.IntVar(value=1)
@@ -4196,8 +4232,10 @@ class App(tk.Tk):
 
         self.job_sp_var = tk.BooleanVar(value=True)
         self.job_opt_var = tk.BooleanVar(value=False)
+        self.preopt_method_var = tk.StringVar(value="None")
         self.job_freq_var = tk.BooleanVar(value=False)
         self.job_esp_mep_var = tk.BooleanVar(value=False)
+        self.export_wavefunctions_var = tk.BooleanVar(value=True)
         self.job_nmr_var = tk.BooleanVar(value=False)
         self.job_tddft_var = tk.BooleanVar(value=False)
         self.job_interaction_var = tk.BooleanVar(value=False)
@@ -4672,8 +4710,25 @@ class App(tk.Tk):
         ttk.Button(fbox, text="Browse...", command=self.browse).grid(row=0, column=1, sticky="w", padx=(6, 0))
         ttk.Button(fbox, text="Structure preview", command=self.launch_structure_viewer).grid(row=1, column=1, sticky="e", padx=(6, 0), pady=(6, 0))
 
-        setup = ttk.LabelFrame(left, text="CALCULATION SETUP", padding=8)
-        setup.grid(row=1, column=0, sticky="ew", pady=(0, 7))
+        setup_section = ttk.Frame(left)
+        setup_section.grid(row=1, column=0, sticky="ew", pady=(0, 7))
+        setup_section.columnconfigure(0, weight=1)
+        preopt_row = ttk.Frame(setup_section)
+        preopt_row.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(preopt_row, text="Pre-optimization").pack(side="left")
+        preopt_combo = ttk.Combobox(
+            preopt_row, textvariable=self.preopt_method_var,
+            values=("None", "Native-XTB1", "Native-XTB2", "Native-spXTB1", "Native-spXTB2"),
+            width=17, state="readonly",
+        )
+        preopt_combo.pack(side="left", padx=(6, 0))
+        InfoIcon(
+            preopt_row, "Run an unconstrained Native xTB optimization before the main ORCA job. "
+            "Requires ORCA 6.1 or newer and an inline XYZ input.",
+        ).pack(side="left")
+
+        setup = ttk.LabelFrame(setup_section, text="CALCULATION SETUP", padding=8)
+        setup.grid(row=1, column=0, sticky="ew")
         setup.columnconfigure(1, weight=0)
         setup.columnconfigure(3, weight=0)
 
@@ -4752,6 +4807,11 @@ class App(tk.Tk):
         esp_button.grid(row=0, column=0, sticky="w")
         esp_info = InfoIcon(esp_row, "ESP / MEP package = density retention, WFN/WFX export through orca_2aim, and automatic ESP/MEP cube generation after a successful ORCA run. Leave this off when only energies are required.")
         esp_info.grid(row=0, column=1, padx=(5, 0))
+        wavefunction_button = ttk.Checkbutton(
+            esp_row, text="Generate WFN/WFX",
+            variable=self.export_wavefunctions_var,
+        )
+        wavefunction_button.grid(row=1, column=0, sticky="w")
         nmr_button = ttk.Checkbutton(cbox, text="NMR", variable=self.job_nmr_var)
         nmr_button.grid(row=2, column=0, sticky="w", pady=(0, 3))
         self.tddft_setup_row = ttk.Frame(cbox)
@@ -4860,6 +4920,7 @@ class App(tk.Tk):
         ttk.Label(self.interaction_box, textvariable=self.fragment_status_var, wraplength=380, justify="left").grid(row=11, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
         method_settings = [
+            (wavefunction_button, self.export_wavefunctions_var, False, "The Builder does not export WFN/WFX for xTB jobs."),
             (self.basis_combo, self.basis_var, "", "xTB uses a built-in basis for its parametrized method."),
             (setup.grid_slaves(row=2, column=1)[0], self.dispersion_var, "", "xTB uses its own parametrized dispersion treatment."),
             (setup.grid_slaves(row=3, column=3)[0], self.grid_var, "", "The DFT integration grid does not apply to xTB."),
@@ -4906,13 +4967,21 @@ class App(tk.Tk):
             updating_method_controls = True
             try:
                 orca = self.program_var.get() == "ORCA"
+                version_error = native_xtb_version_error(self.orca_path_var.get()) if orca else ""
+                if version_error and self.force_field_enabled_var.get():
+                    self.force_field_enabled_var.set(False)
                 native = orca and self.force_field_enabled_var.get()
                 xtb = self._builder_xtb_active()
-                force_field_toggle.state(["!disabled" if orca else "disabled"])
+                force_field_toggle.state(["!disabled" if orca and not version_error else "disabled"])
                 force_field_combo.state(["!disabled" if native else "disabled"])
+                preopt_available = orca and not xtb and not version_error
+                preopt_combo.state(["!disabled" if preopt_available else "disabled"])
+                if not preopt_available:
+                    self.preopt_method_var.set("None")
                 self.functional_combo.state(["disabled" if native else "!disabled"])
                 for widget, *_ in method_settings + job_settings:
                     widget.state(["disabled" if xtb else "!disabled"])
+                wavefunction_button.state(["disabled" if xtb or not orca else "!disabled"])
                 if xtb:
                     if saved_method_settings is None:
                         saved_method_settings = [variable.get() for _, variable, _, _ in method_settings]
@@ -4926,7 +4995,7 @@ class App(tk.Tk):
                     for (_, variable, _, _), value in zip(method_settings, saved_method_settings):
                         variable.set(value)
                     saved_method_settings = None
-                method_note.configure(text=(
+                method_note.configure(text=version_error or (
                     "xTB mode: single-point energies and geometry optimizations. "
                     "Click an unavailable option for an explanation."
                     if xtb else "Native xTB uses ORCA's built-in semiempirical methods."
@@ -4935,7 +5004,7 @@ class App(tk.Tk):
                 updating_method_controls = False
 
         for variable in (
-            self.functional_var, self.program_var, self.force_field_enabled_var,
+            self.functional_var, self.program_var, self.force_field_enabled_var, self.orca_path_var,
             *(variable for _, variable, _, _ in method_settings),
             *(variable for _, variable, _ in job_settings),
         ):
@@ -5637,7 +5706,7 @@ class App(tk.Tk):
             "strict_tddft_workflow": True,
             "strict_workflow_dir": str(project_dir),
             "strict_workflow_stage": stage,
-            "skip_wfn_wfx": True,
+            "skip_esp_mep": True,
             "suppress_success_dialog": True,
             "skip_project_summary": True,
         }
@@ -5753,7 +5822,7 @@ class App(tk.Tk):
             "emission_sequence": True,
             "emission_sequence_dir": str(sequence_dir),
             "emission_step": step_id,
-            "skip_wfn_wfx": True,
+            "skip_esp_mep": True,
             "suppress_success_dialog": True,
             "skip_project_summary": True,
         }
@@ -9793,6 +9862,73 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Save error", str(exc))
 
+    def _start_native_preoptimization(self, inp_path: str, orca_path: str, context: Dict, method: str):
+        if is_orca_xtb(str(context["data"].get("functional", ""))):
+            raise ValueError("Choose a non-xTB method for the main calculation.")
+        error = native_xtb_version_error(orca_path)
+        if error:
+            raise ValueError(error)
+        original = Path(inp_path)
+        text = original.read_text(encoding="utf-8")
+        pattern = r"(?im)^([ \t]*\*[ \t]+xyz[ \t]+-?\d+[ \t]+\d+[ \t]*\r?\n)([\s\S]*?)(^[ \t]*\*[ \t]*(?=\r?$))"
+        matches = list(re.finditer(pattern, text))
+        if len(matches) != 1 or re.search(r"(?im)^[ \t]*\$new_job\b", text):
+            raise ValueError("Pre-optimization needs a single ORCA job with one inline XYZ block.")
+        geometry = matches[0]
+        for line in geometry[2].splitlines():
+            if not line.strip():
+                continue
+            fields = line.split()
+            if len(fields) != 4 or not re.fullmatch(r"[A-Za-z]{1,2}", fields[0]):
+                raise ValueError("Pre-optimization requires ordinary element and Cartesian coordinate rows.")
+            for value in fields[1:]:
+                if not math.isfinite(float(value)):
+                    raise ValueError("Pre-optimization requires finite coordinates.")
+        run_id = uuid.uuid4().hex[:10]
+        safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", original.stem).strip("_")[:60] or "orca"
+        prefix = original.with_name(f"{safe_stem}_{run_id}")
+        preopt_input = prefix.with_name(f"{prefix.name}_preopt.inp")
+        dft_input = prefix.with_name(f"{prefix.name}_dft.inp")
+        with preopt_input.open("x", encoding="utf-8") as output:
+            output.write(f"! {method} Opt\n\n{geometry[0]}\n")
+        next_context = dict(context, input_path=str(dft_input),
+                            export_wavefunctions=bool(self.export_wavefunctions_var.get()))
+        stage = {
+            "input_path": str(preopt_input),
+            "orca_path": orca_path,
+            "data": {"program": "ORCA", "functional": method},
+            "native_preopt": {
+                "dft_input": str(dft_input),
+                "original_text": text,
+                "xyz_start": geometry.start(2),
+                "xyz_end": geometry.end(2),
+                "next_context": next_context,
+            },
+        }
+        return self._start_orca_input(str(preopt_input), orca_path, stage)
+
+    def _finish_native_preoptimization(self, out_path: str, context: Dict):
+        stage = context["native_preopt"]
+        output = Path(out_path)
+        output_text = output.read_text(encoding="utf-8", errors="replace")
+        if "THE OPTIMIZATION HAS CONVERGED" not in output_text.upper():
+            raise ValueError("Native xTB did not converge. The main calculation was not started.")
+        optimized = StructureParser.parse_xyz(str(output.with_suffix(".xyz")))
+        original = stage["original_text"]
+        start, end = stage["xyz_start"], stage["xyz_end"]
+        expected = [line.split()[0].casefold() for line in original[start:end].splitlines() if line.strip()]
+        if [atom[0].casefold() for atom in optimized.atoms] != expected:
+            raise ValueError("The optimized XYZ atom order does not match the original input.")
+        coordinates = "".join(
+            f"{symbol} {x:.10f} {y:.10f} {z:.10f}\n" for symbol, x, y, z in optimized.atoms
+        )
+        dft_input = Path(stage["dft_input"])
+        with dft_input.open("x", encoding="utf-8") as stream:
+            stream.write(original[:start] + coordinates + original[end:])
+        next_context = dict(stage["next_context"], continue_monitor=True)
+        self.append_monitor(f"\nNative xTB converged. Starting the main calculation with {output.with_suffix('.xyz')}\n")
+        self._start_orca_input(str(dft_input), context["orca_path"], next_context)
+
     def run_orca(self):
         """Run only the input currently selected in the Builder."""
         if self.run_process is not None or self.post_process is not None:
@@ -9811,7 +9947,11 @@ class App(tk.Tk):
             if not inp_path:
                 return
             context = self._context_for_current_input(inp_path, orca_path)
-            self._start_orca_input(inp_path, orca_path, context, recalculation_requested=True)
+            preopt_method = self.preopt_method_var.get()
+            if preopt_method != "None":
+                self._start_native_preoptimization(inp_path, orca_path, context, preopt_method)
+            else:
+                self._start_orca_input(inp_path, orca_path, context, recalculation_requested=True)
         except Exception as exc:
             self.active_run_context = None
             messagebox.showerror("Run error", str(exc))
@@ -10198,6 +10338,11 @@ class App(tk.Tk):
             raise FileNotFoundError(f"ORCA input file was not found: {inp_path}")
         if Path(inp_path).suffix.lower() != ".inp":
             raise ValueError(f"Queued ORCA jobs must be .inp files: {inp_path}")
+        method = str((context.get("data") or {}).get("functional", ""))
+        if any(token.casefold().startswith("native-") for token in method.split()) and is_orca_xtb(method):
+            version_error = native_xtb_version_error(orca_path)
+            if version_error:
+                raise ValueError(version_error)
         original_inp_path = inp_path
         inp_path = self._guard_recalculation_path(inp_path, recalculation_requested)
         if not inp_path:
@@ -10212,7 +10357,10 @@ class App(tk.Tk):
         self.last_output_path = out_path
         args = [orca_path, os.path.basename(inp_path)]
         workdir = os.path.dirname(inp_path) or os.getcwd()
-        self.active_run_context = context = dict(context, output_path=out_path)
+        self.active_run_context = context = dict(
+            context, output_path=out_path,
+            export_wavefunctions=context.get("export_wavefunctions", bool(self.export_wavefunctions_var.get())),
+        )
         interaction_warnings = []
         if context.get("interaction_enabled"):
             interaction_warnings = self._preflight_interaction_context(context)
@@ -10220,7 +10368,7 @@ class App(tk.Tk):
         # A queue is one user-visible workflow.  Keep its monitor history across
         # jobs so the queue header, completed-job output, and transition to the
         # next input do not disappear whenever a new ORCA process starts.
-        if not context.get("queue_job"):
+        if not context.get("queue_job") and not context.get("continue_monitor"):
             self.clear_monitor(reset_status=False)
         self._show_output_mode("monitor")
         if context.get("queue_job"):
@@ -11001,6 +11149,17 @@ class App(tk.Tk):
                 purpose="electronic-structure calculation",
                 exit_code=code,
             )
+        if code == 0 and output_ok and context.get("native_preopt"):
+            try:
+                self._finish_native_preoptimization(out_path, context)
+            except Exception as exc:
+                self.active_run_context = None
+                self._set_monitor_stage("Pre-optimization workflow stopped")
+                self._set_monitor_terminal("FAILED")
+                self.append_monitor(f"\nPre-optimization workflow stopped: {exc}\n")
+                self.status.configure(text=str(exc))
+                messagebox.showerror("Pre-optimization", str(exc), parent=self)
+            return
         if code == 0 and output_ok:
             self._set_monitor_progress(65.0)
             post_messages = []
@@ -11010,14 +11169,12 @@ class App(tk.Tk):
             context.setdefault("post_processing", {})
             wavefunction_path = ""
             run_data = context.get("data") or {}
-            wavefunction_requested = automatic_wfn_wfx_requested(run_data)
-            if context.get("skip_wfn_wfx") or is_orca_xtb(str(run_data.get("functional", ""))) or not wavefunction_requested:
+            wavefunction_requested = automatic_wfn_wfx_requested(
+                run_data, enabled=context.get("export_wavefunctions", True),
+            )
+            if not wavefunction_requested:
                 self._set_monitor_progress(75.0)
-                post_messages.append(
-                    "WFN/WFX generation skipped because it was not requested."
-                    if not wavefunction_requested else
-                    "WFN/WFX generation skipped for this calculation."
-                )
+                post_messages.append("WFN/WFX generation skipped for this calculation.")
             else:
                 try:
                     self._set_monitor_stage("Generating WFN/WFX")
@@ -11039,7 +11196,9 @@ class App(tk.Tk):
                     post_messages.append(f"WFN/WFX generation failed: {exc}")
                     self.append_monitor(f"WFN/WFX generation failed: {exc}\n")
             esp_requested = run_data["job_esp_mep"] if "job_esp_mep" in run_data else self.job_esp_mep_var.get()
-            if esp_requested and not context.get("skip_wfn_wfx") and not is_orca_xtb(str(run_data.get("functional", ""))):
+            if esp_requested and wavefunction_requested and not (
+                context.get("skip_esp_mep") or context.get("skip_wfn_wfx")
+            ):
                 try:
                     self._set_monitor_stage("Generating ESP/MEP cubes")
                     self._set_monitor_progress(78.0)

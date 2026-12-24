@@ -1204,11 +1204,13 @@ $$$$
         )
         self.assertEqual(errors, [])
 
-    def test_automatic_wfn_export_requires_explicit_request(self):
-        self.assertFalse(orca_input.automatic_wfn_wfx_requested({}))
-        self.assertFalse(orca_input.automatic_wfn_wfx_requested({"job_interaction": True}))
-        self.assertTrue(orca_input.automatic_wfn_wfx_requested({"job_wfn_wfx": True}))
-        self.assertTrue(orca_input.automatic_wfn_wfx_requested({"job_esp_mep": True}))
+    def test_automatic_wfn_export_defaults_to_on_for_non_xtb_orca(self):
+        self.assertTrue(orca_input.automatic_wfn_wfx_requested({}))
+        self.assertTrue(orca_input.automatic_wfn_wfx_requested({"job_interaction": True}))
+        self.assertFalse(orca_input.automatic_wfn_wfx_requested({}, enabled=False))
+        self.assertFalse(orca_input.automatic_wfn_wfx_requested({"functional": "Native-XTB2"}))
+        self.assertFalse(orca_input.automatic_wfn_wfx_requested({"program": "Gaussian"}))
+        self.assertTrue(orca_input.automatic_wfn_wfx_requested({"job_esp_mep": True}, enabled=False))
 
     def test_rigid_fragment_controls_require_orca_opt_and_respect_sp(self):
         app = object.__new__(orca_input.App)
