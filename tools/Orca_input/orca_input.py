@@ -4233,6 +4233,7 @@ class App(tk.Tk):
         self.job_sp_var = tk.BooleanVar(value=True)
         self.job_opt_var = tk.BooleanVar(value=False)
         self.preopt_method_var = tk.StringVar(value="None")
+        self.preopt_relax_h_only_var = tk.BooleanVar(value=False)
         self.job_freq_var = tk.BooleanVar(value=False)
         self.job_esp_mep_var = tk.BooleanVar(value=False)
         self.export_wavefunctions_var = tk.BooleanVar(value=True)
@@ -4722,8 +4723,12 @@ class App(tk.Tk):
             width=17, state="readonly",
         )
         preopt_combo.pack(side="left", padx=(6, 0))
+        preopt_relax_h_only = ttk.Checkbutton(
+            preopt_row, text="Constrain all atoms except hydrogens", variable=self.preopt_relax_h_only_var,
+        )
+        preopt_relax_h_only.pack(side="left", padx=(8, 0))
         InfoIcon(
-            preopt_row, "Run an unconstrained Native xTB optimization before the main ORCA job. "
+            preopt_row, "Run a Native xTB optimization before the main ORCA job. The constraint checkbox freezes all non-hydrogen atoms in this stage. "
             "Requires ORCA 6.1 or newer and an inline XYZ input.",
         ).pack(side="left")
 
@@ -4978,6 +4983,7 @@ class App(tk.Tk):
                 preopt_combo.state(["!disabled" if preopt_available else "disabled"])
                 if not preopt_available:
                     self.preopt_method_var.set("None")
+                preopt_relax_h_only.state(["!disabled" if preopt_available and self.preopt_method_var.get() != "None" else "disabled"])
                 self.functional_combo.state(["disabled" if native else "!disabled"])
                 for widget, *_ in method_settings + job_settings:
                     widget.state(["disabled" if xtb else "!disabled"])
@@ -5004,7 +5010,7 @@ class App(tk.Tk):
                 updating_method_controls = False
 
         for variable in (
-            self.functional_var, self.program_var, self.force_field_enabled_var, self.orca_path_var,
+            self.functional_var, self.program_var, self.force_field_enabled_var, self.orca_path_var, self.preopt_method_var,
             *(variable for _, variable, _, _ in method_settings),
             *(variable for _, variable, _ in job_settings),
         ):
@@ -9875,12 +9881,14 @@ class App(tk.Tk):
         if len(matches) != 1 or re.search(r"(?im)^[ \t]*\$new_job\b", text):
             raise ValueError("Pre-optimization needs a single ORCA job with one inline XYZ block.")
         geometry = matches[0]
-        for line in geometry[2].splitlines():
-            if not line.strip():
-                continue
+        coordinate_rows = [line for line in geometry[2].splitlines() if line.strip()]
+        heavy_atom_indices = []
+        for index, line in enumerate(coordinate_rows):
             fields = line.split()
             if len(fields) != 4 or not re.fullmatch(r"[A-Za-z]{1,2}", fields[0]):
                 raise ValueError("Pre-optimization requires ordinary element and Cartesian coordinate rows.")
+            if fields[0].casefold() != "h":
+                heavy_atom_indices.append(index)
             for value in fields[1:]:
                 if not math.isfinite(float(value)):
                     raise ValueError("Pre-optimization requires finite coordinates.")
@@ -9889,8 +9897,14 @@ class App(tk.Tk):
         prefix = original.with_name(f"{safe_stem}_{run_id}")
         preopt_input = prefix.with_name(f"{prefix.name}_preopt.inp")
         dft_input = prefix.with_name(f"{prefix.name}_dft.inp")
+        constraints = ""
+        if self.preopt_relax_h_only_var.get() and heavy_atom_indices:
+            if len(heavy_atom_indices) == len(coordinate_rows):
+                raise ValueError("Relax H atoms only requires at least one hydrogen atom.")
+            entries = "".join(f"    {{ C {index} C }}\n" for index in heavy_atom_indices)
+            constraints = f"%geom\n  Constraints\n{entries}  end\nend\n\n"
         with preopt_input.open("x", encoding="utf-8") as output:
-            output.write(f"! {method} Opt\n\n{geometry[0]}\n")
+            output.write(f"! {method} Opt\n\n{constraints}{geometry[0]}\n")
         next_context = dict(context, input_path=str(dft_input),
                             export_wavefunctions=bool(self.export_wavefunctions_var.get()))
         stage = {

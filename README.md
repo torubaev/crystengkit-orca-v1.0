@@ -324,7 +324,8 @@ choose the DFT method and job type as usual. The default is **None**. This
 workflow requires ORCA 6.1 or newer and a single ORCA input with an inline XYZ
 block. It runs from **Run ORCA**.
 
-The Builder first optimizes all atoms with the selected native xTB method. After
+The Builder first optimizes all atoms with the selected native xTB method. Select
+**Constrain all atoms except hydrogens** to freeze non-hydrogen atoms during this stage. After
 convergence, it writes a separate input for the main calculation using the
 optimized coordinates and the original DFT settings. Choose a DFT single point
 to evaluate those coordinates as-is, or a DFT optimization to relax them
