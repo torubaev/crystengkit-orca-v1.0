@@ -34,7 +34,7 @@ except Exception:
 pv = None
 _pyvista_import_error = None
 from pathlib import Path, PureWindowsPath
-from restricted_preoptimization import CONVERGED as RESTRICTED_GEOMETRY_CONVERGED
+from restricted_preoptimization import CONVERGED as RESTRICTED_GEOMETRY_CONVERGED, SPRING
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Dict, List, Optional, Tuple
 
@@ -8503,6 +8503,7 @@ class App(tk.Tk):
             },
             "results_hartree": energies,
             "execution_evidence": execution_evidence,
+            "preoptimization": context.get("preoptimization"),
         }
 
     def _summary_reference_library(self) -> Dict[str, str]:
@@ -9413,10 +9414,15 @@ class App(tk.Tk):
             flags = {token.upper() for token in keywords}
             opt = any(re.fullmatch(r"(?:LOOSE|TIGHT|VERYTIGHT|L-?|C)?OPT(?:TS)?", token) for token in flags)
             freq = bool(flags & {"FREQ", "NUMFREQ", "ANFREQ"})
-            parts.append("opt_freq" if opt and freq else "opt" if opt else "freq" if freq else "sp")
+            opt_label = "XTB_opt" if functional.lower().startswith("native-") and xtb_keyword(functional) else "opt"
+            parts.append(f"{opt_label}_freq" if opt and freq else opt_label if opt else "freq" if freq else "sp")
         elif is_tddft:
             settings = self.__dict__.get("current_tddft_settings") or {}
             parts.extend([tddft_filename_method(settings, self.current_tddft_block), tddft_filename_analysis(settings)])
+        elif orca and functional.lower().startswith("native-") and xtb_keyword(functional) and (
+            not self.freeze_all_var.get() and (self.freeze_heavy_var.get() or self.job_opt_var.get())
+        ):
+            parts.append("XTB_opt")
         elif self.freeze_all_var.get() or self.freeze_heavy_var.get():
             parts.append("constr")
         elif self.job_opt_var.get():
@@ -9905,8 +9911,8 @@ class App(tk.Tk):
         run_id = uuid.uuid4().hex[:10]
         safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", original.stem).strip("_")[:60] or "orca"
         prefix = original.with_name(f"{safe_stem}_{run_id}")
-        preopt_input = prefix.with_name(f"{prefix.name}_preopt.inp")
-        dft_input = prefix.with_name(f"{prefix.name}_dft.inp")
+        preopt_input = prefix.with_name(f"{prefix.name}_XTB_opt_preopt.inp")
+        dft_input = prefix.with_name(f"{prefix.name}_XTB_opt_dft.inp")
         restricted = bool(self.preopt_restricted_var.get())
         if restricted and self.preopt_relax_h_only_var.get():
             raise ValueError("Choose either Restricted geometry or Constrain all atoms except hydrogens.")
@@ -9931,6 +9937,8 @@ class App(tk.Tk):
             "data": {"program": "ORCA", "functional": method},
             "native_preopt": {
                 "restricted": restricted,
+                "restriction": ("harmonic" if restricted else
+                                "hydrogen_only" if constraints else "unconstrained"),
                 "dft_input": str(dft_input),
                 "original_text": text,
                 "xyz_start": geometry.start(2),
@@ -9959,7 +9967,16 @@ class App(tk.Tk):
         dft_input = Path(stage["dft_input"])
         with dft_input.open("x", encoding="utf-8") as stream:
             stream.write(original[:start] + coordinates + original[end:])
-        next_context = dict(stage["next_context"], continue_monitor=True)
+        preoptimization = {
+            "method": context["data"]["functional"],
+            "geometry_file": str(output.with_suffix(".xyz")),
+            "restriction": stage.get("restriction", "unconstrained"),
+        }
+        if stage.get("restricted"):
+            preoptimization["spring_hartree_per_bohr2"] = SPRING
+        next_context = dict(
+            stage["next_context"], continue_monitor=True, preoptimization=preoptimization,
+        )
         self.append_monitor(f"\nNative xTB converged. Starting the main calculation with {output.with_suffix('.xyz')}\n")
         self._start_orca_input(str(dft_input), context["orca_path"], next_context)
 

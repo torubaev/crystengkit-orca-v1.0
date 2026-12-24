@@ -327,9 +327,20 @@ block. It runs from **Run ORCA**.
 The Builder first optimizes all atoms with the selected native xTB method. Select
 **Constrain all atoms except hydrogens** to freeze non-hydrogen atoms during this stage. After
 convergence, it writes a separate input for the main calculation using the
-optimized coordinates and the original DFT settings. Choose a DFT single point
-to evaluate those coordinates as-is, or a DFT optimization to relax them
-further. If the pre-optimization fails or does not converge, the main
+optimized coordinates and the original DFT settings. Choose how DFT proceeds under **Calculation Targets**:
+
+| DFT target | What happens to the pre-optimized geometry |
+| --- | --- |
+| **Constrain all / SP** | Calculates the DFT energy with every atom at its xTB-preoptimized position. |
+| **Constrain all atoms except hydrogens** | Optimizes the hydrogens at the DFT level while keeping heavy atoms at their xTB-preoptimized positions. |
+| **Geometry optimization** | Starts a DFT optimization from the xTB-preoptimized geometry. Any atom left free in the DFT input can move. |
+
+The pre-optimization constraints apply to the xTB stage. The constraints under
+**Calculation Targets** apply to the DFT stage. If **Intermolecular
+interactions** is enabled, the follow-up uses the geometry from the completed
+DFT stage.
+
+If the pre-optimization fails or does not converge, the main
 calculation does not start. The original input is preserved.
 
 **Restricted geometry** lets atoms relax near their starting positions during

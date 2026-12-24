@@ -222,6 +222,21 @@ def render_report(summary: Mapping, github_url: str) -> List[str]:
     version = summary.get("orca_version", "")
     version_text = f" (version {version})" if version else ""
     paragraphs = [f"Theoretical calculations were carried out with the ORCA{version_text} program package {orca_ref}. " + ", ".join(method_bits) + f" were used for {task}."]
+    preoptimization = summary.get("preoptimization")
+    if preoptimization:
+        method_name = preoptimization["method"]
+        restriction = preoptimization.get("restriction")
+        note = f"The starting geometry was pre-optimized with {method_name}"
+        if restriction == "harmonic":
+            spring = preoptimization.get("spring_hartree_per_bohr2")
+            note += " using harmonic positional restraints"
+            if spring is not None:
+                note += f" ({spring:g} Hartree/bohr²)"
+        elif restriction == "hydrogen_only":
+            note += " with all non-hydrogen atoms fixed"
+        else:
+            note += " without geometry constraints"
+        paragraphs.insert(0, note + ".")
     if settings.get("ri_jcosx"):
         paragraphs.append(f"The RIJCOSX approximation {_marker('RIJCOSX', used)} was used together with the def2/J auxiliary basis set {_marker('DEF2_J', used)}.")
     extra = []
