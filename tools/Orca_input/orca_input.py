@@ -34,6 +34,7 @@ except Exception:
 pv = None
 _pyvista_import_error = None
 from pathlib import Path, PureWindowsPath
+from restricted_preoptimization import CONVERGED as RESTRICTED_GEOMETRY_CONVERGED
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Dict, List, Optional, Tuple
 
@@ -4233,6 +4234,7 @@ class App(tk.Tk):
         self.job_sp_var = tk.BooleanVar(value=True)
         self.job_opt_var = tk.BooleanVar(value=False)
         self.preopt_method_var = tk.StringVar(value="None")
+        self.preopt_restricted_var = tk.BooleanVar(value=False)
         self.preopt_relax_h_only_var = tk.BooleanVar(value=False)
         self.job_freq_var = tk.BooleanVar(value=False)
         self.job_esp_mep_var = tk.BooleanVar(value=False)
@@ -4727,6 +4729,11 @@ class App(tk.Tk):
             preopt_row, text="Constrain all atoms except hydrogens", variable=self.preopt_relax_h_only_var,
         )
         preopt_relax_h_only.pack(side="left", padx=(8, 0))
+        restricted = ttk.Checkbutton(
+            preopt_row, text="Restricted geometry", variable=self.preopt_restricted_var,
+        )
+        restricted.pack(side="left", padx=(8, 0))
+        InfoIcon(preopt_row, "Relax atoms near their starting positions.").pack(side="left")
         InfoIcon(
             preopt_row, "Run a Native xTB optimization before the main ORCA job. The constraint checkbox freezes all non-hydrogen atoms in this stage. "
             "Requires ORCA 6.1 or newer and an inline XYZ input.",
@@ -4983,7 +4990,9 @@ class App(tk.Tk):
                 preopt_combo.state(["!disabled" if preopt_available else "disabled"])
                 if not preopt_available:
                     self.preopt_method_var.set("None")
-                preopt_relax_h_only.state(["!disabled" if preopt_available and self.preopt_method_var.get() != "None" else "disabled"])
+                preopt_enabled = preopt_available and self.preopt_method_var.get() != "None"
+                preopt_relax_h_only.state(["!disabled" if preopt_enabled and not self.preopt_restricted_var.get() else "disabled"])
+                restricted.state(["!disabled" if preopt_enabled and not self.preopt_relax_h_only_var.get() else "disabled"])
                 self.functional_combo.state(["disabled" if native else "!disabled"])
                 for widget, *_ in method_settings + job_settings:
                     widget.state(["disabled" if xtb else "!disabled"])
@@ -5011,6 +5020,7 @@ class App(tk.Tk):
 
         for variable in (
             self.functional_var, self.program_var, self.force_field_enabled_var, self.orca_path_var, self.preopt_method_var,
+            self.preopt_relax_h_only_var, self.preopt_restricted_var,
             *(variable for _, variable, _, _ in method_settings),
             *(variable for _, variable, _ in job_settings),
         ):
@@ -9897,6 +9907,13 @@ class App(tk.Tk):
         prefix = original.with_name(f"{safe_stem}_{run_id}")
         preopt_input = prefix.with_name(f"{prefix.name}_preopt.inp")
         dft_input = prefix.with_name(f"{prefix.name}_dft.inp")
+        restricted = bool(self.preopt_restricted_var.get())
+        if restricted and self.preopt_relax_h_only_var.get():
+            raise ValueError("Choose either Restricted geometry or Constrain all atoms except hydrogens.")
+        if restricted:
+            import importlib.util
+            if importlib.util.find_spec("scipy") is None:
+                raise ValueError("Restricted geometry requires SciPy in the Builder's Python environment.")
         constraints = ""
         if self.preopt_relax_h_only_var.get() and heavy_atom_indices:
             if len(heavy_atom_indices) == len(coordinate_rows):
@@ -9904,7 +9921,8 @@ class App(tk.Tk):
             entries = "".join(f"    {{ C {index} C }}\n" for index in heavy_atom_indices)
             constraints = f"%geom\n  Constraints\n{entries}  end\nend\n\n"
         with preopt_input.open("x", encoding="utf-8") as output:
-            output.write(f"! {method} Opt\n\n{constraints}{geometry[0]}\n")
+            run_type = "EnGrad" if restricted else "Opt"
+            output.write(f"! {method} {run_type}\n\n{constraints}{geometry[0]}\n")
         next_context = dict(context, input_path=str(dft_input),
                             export_wavefunctions=bool(self.export_wavefunctions_var.get()))
         stage = {
@@ -9912,6 +9930,7 @@ class App(tk.Tk):
             "orca_path": orca_path,
             "data": {"program": "ORCA", "functional": method},
             "native_preopt": {
+                "restricted": restricted,
                 "dft_input": str(dft_input),
                 "original_text": text,
                 "xyz_start": geometry.start(2),
@@ -9925,7 +9944,8 @@ class App(tk.Tk):
         stage = context["native_preopt"]
         output = Path(out_path)
         output_text = output.read_text(encoding="utf-8", errors="replace")
-        if "THE OPTIMIZATION HAS CONVERGED" not in output_text.upper():
+        marker = RESTRICTED_GEOMETRY_CONVERGED if stage.get("restricted") else "THE OPTIMIZATION HAS CONVERGED"
+        if marker not in output_text.upper():
             raise ValueError("Native xTB did not converge. The main calculation was not started.")
         optimized = StructureParser.parse_xyz(str(output.with_suffix(".xyz")))
         original = stage["original_text"]
@@ -10097,6 +10117,7 @@ class App(tk.Tk):
             "input_path": str(Path(inp_path).resolve()),
             "output_path": str(Path(out_path).resolve()),
             "working_directory": str(Path(workdir).resolve()),
+            "process_executable": sys.executable if (context.get("native_preopt") or {}).get("restricted") else orca_path,
             "started_at": float(self.monitor_started_at or time.time()),
             "saved_at": time.time(),
             "context": self._json_safe_run_value(context) or {},
@@ -10160,7 +10181,7 @@ class App(tk.Tk):
             return
         pid = int(state.get("pid") or 0)
         orca_path = str(state.get("orca_path") or "")
-        if not process_matches_executable(pid, orca_path):
+        if not process_matches_executable(pid, str(state.get("process_executable") or orca_path)):
             return
         out_path = str(state.get("output_path") or "")
         if messagebox.askyesno(
@@ -10183,7 +10204,7 @@ class App(tk.Tk):
             return
         pid = int(state.get("pid") or 0)
         orca_path = str(state.get("orca_path") or "")
-        if not process_matches_executable(pid, orca_path):
+        if not process_matches_executable(pid, str(state.get("process_executable") or orca_path)):
             out_path = str(state.get("output_path") or "")
             output_ok, reason = validate_orca_output_file(out_path) if out_path else (False, "Output file is unavailable")
             self._clear_active_job_state()
@@ -10206,7 +10227,7 @@ class App(tk.Tk):
         out_path = str(state.get("output_path") or "")
         if not out_path or not Path(out_path).is_file():
             raise FileNotFoundError(f"Saved ORCA output was not found: {out_path}")
-        self.run_process = AttachedOrcaProcess(pid, orca_path)
+        self.run_process = AttachedOrcaProcess(pid, str(state.get("process_executable") or orca_path))
         self.current_input_path = inp_path or None
         self.last_output_path = out_path
         self.monitor_started_at = float(state.get("started_at") or time.time())
@@ -10370,6 +10391,9 @@ class App(tk.Tk):
         self.current_input_path = inp_path
         self.last_output_path = out_path
         args = [orca_path, os.path.basename(inp_path)]
+        if (context.get("native_preopt") or {}).get("restricted"):
+            worker = Path(__file__).with_name("restricted_preoptimization.py")
+            args = [sys.executable, "-u", str(worker), orca_path, str(Path(inp_path).resolve())]
         workdir = os.path.dirname(inp_path) or os.getcwd()
         self.active_run_context = context = dict(
             context, output_path=out_path,
@@ -11154,7 +11178,15 @@ class App(tk.Tk):
             self.monitor_job_id = None
         context = self.active_run_context or {}
         queue_job = bool(context.get("queue_job") and self.active_queue_job)
-        output_ok, output_reason = validate_orca_output_file(out_path)
+        restricted = (context.get("native_preopt") or {}).get("restricted")
+        if restricted:
+            output = Path(out_path)
+            output_ok = output.is_file() and RESTRICTED_GEOMETRY_CONVERGED in output.read_text(
+                encoding="utf-8", errors="replace",
+            ).splitlines()
+            output_reason = "Restricted geometry converged." if output_ok else "Restricted geometry did not converge. See the output log."
+        else:
+            output_ok, output_reason = validate_orca_output_file(out_path)
         if out_path and Path(out_path).is_file():
             append_tool_use_record(
                 out_path,

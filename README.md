@@ -332,6 +332,14 @@ to evaluate those coordinates as-is, or a DFT optimization to relax them
 further. If the pre-optimization fails or does not converge, the main
 calculation does not start. The original input is preserved.
 
+**Restricted geometry** lets atoms relax near their starting positions during
+Native xTB pre-optimization. It applies a harmonic positional restraint of
+0.10 Hartree/bohr² and requires SciPy in the Builder's Python environment.
+It is a separate option from hydrogen-only relaxation. Only the converged
+coordinates are passed to the main calculation. The restraint strength does
+not set a maximum displacement. In a Native-XTB2 water test, the largest
+displacement was about 0.05 Å. Actual displacements depend on the structure.
+
 #### ChemDraw CDXML/CDXM import
 
 The Builder natively reads ChemDraw .CDXML files. The structure must be
