@@ -12,7 +12,6 @@ import re
 import signal
 import shutil
 import subprocess
-import uuid
 from functools import lru_cache
 import sys
 import tempfile
@@ -1667,8 +1666,47 @@ GAUSSIAN_INPUT_EXTENSIONS = {".gjf", ".com", ".gau", ".gjc"}
 OUTPUT_STRUCTURE_EXTENSIONS = {".out", ".log"}
 STRUCTURE_INPUT_EXTENSIONS = {".xyz", ".cif", ".inp"} | OPEN_BABEL_EXTENSIONS | GAUSSIAN_INPUT_EXTENSIONS | OUTPUT_STRUCTURE_EXTENSIONS
 
-ORCA_XTB_METHODS = ("XTB0", "XTB1", "XTB2", "Native-XTB1", "Native-XTB2",
-                    "Native-spXTB1", "Native-spXTB2", "XTBFF")
+ORCA_XTB_METHODS = ("Native-XTB1", "Native-XTB2", "Native-spXTB1", "Native-spXTB2")
+NON_NATIVE_XTB_MESSAGE = "The Builder supports only ORCA Native xTB methods. Choose Native-XTB1 or Native-XTB2."
+
+
+def has_non_native_xtb_keywords(keywords: str) -> bool:
+    return any(
+        re.fullmatch(r"(?:XTB[012]?|XTB-?FF|GFN[012]?-XTB|GFN-?FF|G-XTB)", token, re.IGNORECASE)
+        for token in keywords.split()
+    )
+
+
+def orca_input_keywords(text: str) -> List[str]:
+    return [
+        token for line in text.splitlines() if line.lstrip().startswith("!")
+        for token in line.lstrip()[1:].split("#", 1)[0].split()
+    ]
+
+
+def orca_job_filename_tag(keywords: List[str], geometry_text: str, heavy_atoms: Optional[List[int]] = None) -> str:
+    flags = {token.upper() for token in keywords}
+    opt = any(re.fullmatch(r"(?:LOOSE|TIGHT|VERYTIGHT|L-?|C)?OPT(?:TS)?", token) for token in flags)
+    freq = bool(flags & {"FREQ", "NUMFREQ", "ANFREQ"})
+    if not opt:
+        return "freq" if freq else "sp"
+
+    if heavy_atoms is None:
+        geometry = re.search(r"(?ims)^[ \t]*\*[ \t]+xyz[^\n]*\n(.*?)^[ \t]*\*[ \t]*$", geometry_text)
+        if geometry:
+            rows = [line.split() for line in geometry[1].splitlines() if line.strip()]
+            heavy_atoms = [index for index, row in enumerate(rows) if row[0].casefold() != "h"]
+            geometry_text = geometry_text[:geometry.start()]
+    constraints = re.search(r"(?is)\bConstraints\b\s*(.*?)\bend\b", geometry_text)
+    tag = "opt"
+    if constraints:
+        tag = "constr"
+        block = constraints[1]
+        frozen = re.findall(r"\{\s*C\s+(\d+)\s+C\s*\}", block, re.IGNORECASE)
+        if heavy_atoms and not re.sub(r"\{\s*C\s+\d+\s+C\s*\}", "", block, flags=re.IGNORECASE).strip():
+            if set(map(int, frozen)) == set(heavy_atoms):
+                tag = "Hopt"
+    return f"{tag}_freq" if freq else tag
 
 
 def is_orca_xtb(method: str) -> bool:
@@ -3563,6 +3601,8 @@ def validate_engine_choices(program: str, functional: str, basis: str, solvent_t
     basis = basis.strip()
     if not functional:
         errors.append("Functional / method field is empty.")
+    if program == "ORCA" and has_non_native_xtb_keywords(functional):
+        return [NON_NATIVE_XTB_MESSAGE], warnings, None
     xtb = program == "ORCA" and is_orca_xtb(functional)
     if not basis and not xtb:
         errors.append("Basis-set field is empty.")
@@ -3644,6 +3684,10 @@ def text_search_match_ranges(text: str, query: str) -> List[Tuple[int, int]]:
 
 
 def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, str]]) -> str:
+    if has_non_native_xtb_keywords(data["functional"]) or has_non_native_xtb_keywords(
+        " ".join(orca_input_keywords(data.get("extra") or ""))
+    ):
+        raise ValueError(NON_NATIVE_XTB_MESSAGE)
     xtb = is_orca_xtb(data["functional"])
     if xtb:
         unsupported = (
@@ -3659,8 +3703,6 @@ def generate_orca(data: Dict, structure: Structure, solvent: Optional[Dict[str, 
             )
         if solvent and re.search(r"(?i)\bALPB\s*\(", data["functional"]):
             raise ValueError("Choose one solvent treatment: ALPB in the method or SMD in the Solvent field.")
-        if solvent and not data["functional"].casefold().startswith("native-"):
-            raise ValueError("Use a documented ALPB(solvent) keyword in the method field for external xTB and leave the SMD field empty.")
         data = dict(data, basis="", grid="", dispersion="", ri_jcosx=False, tight_scf=False, print_mos=False)
     grid_kw, grid_warnings = normalize_orca_grid_keyword(data.get("grid", ""))
     if grid_warnings:
@@ -9372,26 +9414,18 @@ class App(tk.Tk):
         basis = data.get("basis", "").strip().replace(" ", "")
         solvent_text = data.get("solvent_text", "").strip()
         orca = self.program_var.get() == "ORCA"
-        keywords = [
-            token for line in input_text.splitlines()
-            if line.lstrip().startswith("!")
-            for token in line.lstrip()[1:].split("#", 1)[0].split()
-        ] if orca else []
-        xtb_pattern = r"(?:XTB(?:[012]|FF)?|GFN(?:[012]?-XTB|-FF)|Native-(?:sp)?(?:XTB[12]?|GFN[12]?-XTB))"
-
-        def xtb_keyword(token: str) -> bool:
-            return re.fullmatch(xtb_pattern, token, re.IGNORECASE) is not None
+        keywords = orca_input_keywords(input_text) if orca else []
 
         if keywords:
             methods = {name.casefold() for name in ORCA_FUNCTIONALS}
             bases = {name.casefold() for name in ORCA_BASIS}
-            functional = next((token for token in keywords if xtb_keyword(token)), "")
+            functional = next((token for token in keywords if is_orca_xtb(token)), "")
             if not functional:
                 functional = next((token for token in keywords if token.casefold() in methods), "")
             basis = next((token for token in keywords if token.casefold() in bases), "")
             solvent_match = re.search(r'(?im)^\s*SMDSolvent\s+"?([^"\r\n]+)', input_text)
             solvent_text = solvent_match[1].strip() if solvent_match else ""
-        if orca and any(xtb_keyword(token) for token in (keywords or data.get("functional", "").split())):
+        if orca and any(is_orca_xtb(token) for token in (keywords or data.get("functional", "").split())):
             basis = ""
 
         parts = [base]
@@ -9411,20 +9445,21 @@ class App(tk.Tk):
 
         is_tddft = self.program_var.get() == "ORCA" and self.job_tddft_var.get() and self.current_tddft_block.strip()
         if keywords and not re.search(r"(?im)^\s*%tddft\b", input_text):
-            flags = {token.upper() for token in keywords}
-            opt = any(re.fullmatch(r"(?:LOOSE|TIGHT|VERYTIGHT|L-?|C)?OPT(?:TS)?", token) for token in flags)
-            freq = bool(flags & {"FREQ", "NUMFREQ", "ANFREQ"})
-            opt_label = "XTB_opt" if functional.lower().startswith("native-") and xtb_keyword(functional) else "opt"
-            parts.append(f"{opt_label}_freq" if opt and freq else opt_label if opt else "freq" if freq else "sp")
+            tag = orca_job_filename_tag(keywords, input_text)
+            if is_orca_xtb(functional) and tag.startswith("opt"):
+                tag = "XTB_" + tag
+            parts.append(tag)
         elif is_tddft:
             settings = self.__dict__.get("current_tddft_settings") or {}
             parts.extend([tddft_filename_method(settings, self.current_tddft_block), tddft_filename_analysis(settings)])
-        elif orca and functional.lower().startswith("native-") and xtb_keyword(functional) and (
+        elif orca and is_orca_xtb(functional) and (
             not self.freeze_all_var.get() and (self.freeze_heavy_var.get() or self.job_opt_var.get())
         ):
             parts.append("XTB_opt")
-        elif self.freeze_all_var.get() or self.freeze_heavy_var.get():
-            parts.append("constr")
+        elif self.freeze_all_var.get():
+            parts.append("sp")
+        elif self.freeze_heavy_var.get():
+            parts.append("Hopt")
         elif self.job_opt_var.get():
             parts.append("opt")
         else:
@@ -9891,7 +9926,9 @@ class App(tk.Tk):
         if error:
             raise ValueError(error)
         original = Path(inp_path)
-        text = original.read_text(encoding="utf-8")
+        text = original.read_text(encoding="utf-8-sig")
+        if has_non_native_xtb_keywords(" ".join(orca_input_keywords(text))):
+            raise ValueError(NON_NATIVE_XTB_MESSAGE)
         pattern = r"(?im)^([ \t]*\*[ \t]+xyz[ \t]+-?\d+[ \t]+\d+[ \t]*\r?\n)([\s\S]*?)(^[ \t]*\*[ \t]*(?=\r?$))"
         matches = list(re.finditer(pattern, text))
         if len(matches) != 1 or re.search(r"(?im)^[ \t]*\$new_job\b", text):
@@ -9908,11 +9945,6 @@ class App(tk.Tk):
             for value in fields[1:]:
                 if not math.isfinite(float(value)):
                     raise ValueError("Pre-optimization requires finite coordinates.")
-        run_id = uuid.uuid4().hex[:10]
-        safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", original.stem).strip("_")[:60] or "orca"
-        prefix = original.with_name(f"{safe_stem}_{run_id}")
-        preopt_input = prefix.with_name(f"{prefix.name}_XTB_opt_preopt.inp")
-        dft_input = prefix.with_name(f"{prefix.name}_XTB_opt_dft.inp")
         restricted = bool(self.preopt_restricted_var.get())
         if restricted and self.preopt_relax_h_only_var.get():
             raise ValueError("Choose either Restricted geometry or Constrain all atoms except hydrogens.")
@@ -9926,6 +9958,33 @@ class App(tk.Tk):
                 raise ValueError("Relax H atoms only requires at least one hydrogen atom.")
             entries = "".join(f"    {{ C {index} C }}\n" for index in heavy_atom_indices)
             constraints = f"%geom\n  Constraints\n{entries}  end\nend\n\n"
+        source = Path(context.get("geometry_source_path") or inp_path)
+        base = re.sub(r"[^a-zA-Z0-9_-]+", "_", source.stem).strip("_")[:75] or "orca"
+        preopt_tag = "restr" if restricted else "constr" if constraints else "opt"
+        preopt_suffix = f"_XTB_preopt_{preopt_tag}"
+        settings = context["data"]
+        method_parts = [settings.get("functional", ""), settings.get("basis", "")]
+        method_suffix = "_".join(
+            part for value in method_parts
+            if (part := re.sub(r"[^a-zA-Z0-9_-]+", "_", str(value)).strip("_"))
+        )
+        dft_tag = orca_job_filename_tag(
+            orca_input_keywords(text), text[:geometry.start()], heavy_atom_indices,
+        )
+        dft_suffix = preopt_suffix + (f"_{method_suffix}" if method_suffix else "") + f"_{dft_tag}"
+        existing = {item.name.casefold() for item in original.parent.iterdir()}
+        serial = 0
+        while True:
+            prefix = base if serial == 0 else f"{base}_{serial:02d}"
+            stage_stems = (prefix + preopt_suffix, prefix + dft_suffix)
+            if not any(
+                name.startswith(stem.casefold() + separator)
+                for stem in stage_stems for separator in (".", "_") for name in existing
+            ):
+                break
+            serial += 1
+        preopt_input = original.with_name(stage_stems[0] + ".inp")
+        dft_input = original.with_name(stage_stems[1] + ".inp")
         with preopt_input.open("x", encoding="utf-8") as output:
             run_type = "EnGrad" if restricted else "Opt"
             output.write(f"! {method} {run_type}\n\n{constraints}{geometry[0]}\n")
@@ -9994,10 +10053,12 @@ class App(tk.Tk):
             orca_path = self._validated_orca_path()
             self._confirm_tddft_memory_risk()
             self.synchronize_input_preview()
+            geometry_source_path = self.path_var.get().strip().strip('"')
             inp_path = self.ensure_input_saved()
             if not inp_path:
                 return
             context = self._context_for_current_input(inp_path, orca_path)
+            context["geometry_source_path"] = geometry_source_path
             preopt_method = self.preopt_method_var.get()
             if preopt_method != "None":
                 self._start_native_preoptimization(inp_path, orca_path, context, preopt_method)
@@ -10390,8 +10451,10 @@ class App(tk.Tk):
             raise FileNotFoundError(f"ORCA input file was not found: {inp_path}")
         if Path(inp_path).suffix.lower() != ".inp":
             raise ValueError(f"Queued ORCA jobs must be .inp files: {inp_path}")
-        method = str((context.get("data") or {}).get("functional", ""))
-        if any(token.casefold().startswith("native-") for token in method.split()) and is_orca_xtb(method):
+        keywords = " ".join(orca_input_keywords(Path(inp_path).read_text(encoding="utf-8-sig", errors="replace")))
+        if has_non_native_xtb_keywords(keywords):
+            raise ValueError(NON_NATIVE_XTB_MESSAGE)
+        if is_orca_xtb(keywords):
             version_error = native_xtb_version_error(orca_path)
             if version_error:
                 raise ValueError(version_error)

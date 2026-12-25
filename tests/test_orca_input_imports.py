@@ -1149,6 +1149,10 @@ $$$$
             orca_input.generate_orca(
                 dict(native, functional="Native-XTB2 ALPB(Water)"), structure, {"orca": "water"}
             )
+        for method in ("XTB2", "XTBFF", "GFN2-xTB"):
+            with self.subTest(rejected=method):
+                with self.assertRaisesRegex(ValueError, "only ORCA Native xTB"):
+                    orca_input.generate_orca(dict(data, functional=method), structure, None)
         for method in orca_input.ORCA_XTB_METHODS:
             with self.subTest(method=method):
                 text = orca_input.generate_orca(dict(data, functional=method), structure, None)
@@ -1645,7 +1649,7 @@ $$$$
         app.job_tddft_var = self._Var(False)
         pasted = "# Manual input\n! Native-XTB2\n! Opt # optimize"
         self.assertEqual(PureWindowsPath(app.suggest_input_save_path(pasted)).name,
-                         "water_Native-XTB2_opt.inp")
+                         "water_Native-XTB2_XTB_opt.inp")
         app.collect = lambda: {"functional": "Native-XTB2", "basis": "def2-SVP", "solvent_text": ""}
         self.assertEqual(PureWindowsPath(app.suggest_input_save_path()).name, "water_Native-XTB2_sp.inp")
         app.collect = lambda: {"functional": "B3LYP", "basis": "def2-SVP", "solvent_text": ""}

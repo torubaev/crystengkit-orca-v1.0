@@ -75,7 +75,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - organize saved ORCA inputs into named, persistent job queues and run them sequentially
 - prepare a privacy-redacted ORCA-progress prompt for a selected browser AI service
 - generate manuscript-ready computation summaries for experimental sections and supporting information
-- configure DFT jobs or choose [native GFN-xTB methods](#gfn-xtb-and-gfn-ff-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1 or newer;
+- configure DFT jobs or choose [native GFN-xTB methods](#native-xtb-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1 or newer;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
 - launch HOMO-LUMO, ESP, NCI, ELF, QTAIM, TD-DFT, Crystal Habit, USPEX, and interaction-energy calculations and visualizations.
 
@@ -297,7 +297,7 @@ Before rerunning a successfully completed job, the Builder warns that all same-b
 
 The Builder tries to generate `.wfn` and `.wfx` files automatically after every successful ORCA run. For older calculations, use `Generate WFN/WFX` when the matching `.out` and `.gbw` files are available.
 
-#### GFN-xTB and GFN-FF methods
+#### Native xTB methods
 
 The Builder's native xTB selector is supported only with **ORCA 6.1 or newer**;
 earlier ORCA releases do not provide these native methods. Check **or Native
@@ -305,9 +305,8 @@ xTB** beside **Basis set** and choose a built-in method. The default is
 `Native-XTB2`. The other choices are `Native-XTB1`,
 `Native-spXTB1`, and `Native-spXTB2`. These are semiempirical electronic
 methods. Uncheck the box to return to your previous functional and basis
-settings. GFN-FF requires external xTB, so it is excluded from this selector.
-Existing inputs and manually entered external keywords still use the
-external xTB setup.
+settings. The Builder runs only ORCA’s built-in xTB methods. Choose a Native xTB
+method before running an xTB calculation.
 See the [ORCA 6.1 manual](https://orca-manual.mpi-muelheim.mpg.de/contents/modelchemistries/semiempirical.html)
 for the executable setup and compatible solvent keywords.
 
@@ -919,7 +918,7 @@ For consistent MO surface figures, orient and zoom one saved contact-sheet tile,
 6. Click `Run Orca` to run this dimer individually. The workflow evaluates
    the dimer and the two isolated monomers at the dimer geometry. For
    compatible electronic methods, it also runs both ghost-basis monomer
-   jobs. xTB and GFN-FF skip those jobs. The monitor shows the current
+   jobs. Native xTB skips those jobs. The monitor shows the current
    subjob and available SCF output.
 
 7. Review the final summary for the available raw energies and the
