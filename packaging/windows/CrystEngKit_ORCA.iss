@@ -48,6 +48,7 @@ Name: "installpython"; Description: "Install Python 3.12 with winget if Python 3
 Name: "setupvenv"; Description: "Create a local Python environment and install required packages"; GroupDescription: "Python setup:"; Flags: checkedonce
 Name: "installmsmpi"; Description: "Install Microsoft MPI Runtime for parallel ORCA calculations"; GroupDescription: "ORCA parallel processing:"; Flags: checkedonce
 Name: "installopenbabel"; Description: "Install Open Babel 3.1.1 for additional molecular file formats"; GroupDescription: "Molecular file conversion:"; Flags: checkedonce
+Name: "installocc"; Description: "Download and install OCC 0.9.7 for Crystal Habit Simulation (about 19 MB)"; GroupDescription: "Crystal Habit Simulation:"; Flags: checkedonce
 
 [Files]
 Source: "{#SourceRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -59,12 +60,13 @@ Source: "{#SourceRoot}\app_metadata\*"; DestDir: "{app}\app_metadata"; Flags: ig
 Source: "{#SourceRoot}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.pyo"
 Source: "{#SourceRoot}\images\*"; DestDir: "{app}\images"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#SourceRoot}\install\*"; DestDir: "{app}\install"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "releases\*,__pycache__\*,*.pyc,*.pyo"
-Source: "{#SourceRoot}\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.pyo,*.log,*_settings.json,orca_gaussian_builder_settings.json"
+Source: "{#SourceRoot}\tools\*"; DestDir: "{app}\tools"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.pyo,*.log,*_settings.json,orca_gaussian_builder_settings.json,occ-0.9.7-windows-x86_64\*,.occ-install-*\*"
 Source: "{#SourceRoot}\benchmark_sets\*"; DestDir: "{app}\benchmark_sets"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#SourceRoot}\S22_NCI_benchmark_set\*"; DestDir: "{app}\S22_NCI_benchmark_set"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "{#SourceRoot}\packaging\windows\launch_orca_builder.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\packaging\windows\run_install_checker.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\packaging\windows\install_openbabel.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\packaging\windows\install_occ.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\ORCA Input Builder"; Filename: "{app}\launch_orca_builder.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\tools\images\orca_builder.ico"
@@ -74,6 +76,7 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\ORCA Input Builder"; Filename: "{app}\launch_orca_builder.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\tools\images\orca_builder.ico"; Tasks: desktopicon
 
 [Run]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\install_occ.ps1"" -AppRoot ""{app}"""; StatusMsg: "Setting up OCC for Crystal Habit Simulation..."; Tasks: installocc
 Filename: "{app}\run_install_checker.cmd"; Parameters: "{code:GetCheckerParams}"; Description: "Run installation checker"; Flags: postinstall skipifsilent nowait; Tasks: runchecker
 
 [Code]

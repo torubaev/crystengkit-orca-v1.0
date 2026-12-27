@@ -517,10 +517,22 @@ The solvent part is omitted for gas-phase calculations. Export dialogs suggest t
 
 
 
-Crystal Habit Builder a runs a solvent-dependent crystal-morphology calculation sequence from a CIF structure. It uses CrystalClear for interaction and facet energetics, then CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulations and CGAspects for morphology inspection.
+Crystal Habit Builder runs solvent-dependent crystal-morphology calculations from a CIF. It uses **OCC (Open Computational Chemistry)** to run CrystalClear for interaction and facet energetics, then CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulations and CGAspects for morphology inspection. Ordinary ORCA Input Builder jobs use ORCA.
 ![alt text](orca_suite_advanced.png)
 
 The tool is available in the Input Builder's **Advanced** interface and reuses the CIF currently loaded in the Builder. See the [Crystal Habit Builder README](tools/crystal_habit/README.md) for setup and calculation details.
+
+#### Install OCC for Crystal Habit on Windows
+
+In Windows Setup, leave **Download and install OCC 0.9.7 for Crystal Habit Simulation** selected. Setup downloads the official archive (19.5 MB), checks its SHA-256, and extracts the executable and its data beside the bundled CrystalClear launcher. A working installation in the original `Documents\OCC-CrystalClear` location is reused. The installer itself does not contain the OCC archive.
+
+For a source checkout or offline setup, install it manually:
+
+1. Download `occ-0.9.7-windows-x86_64.tar.xz` from the [official OCC v0.9.7 release](https://github.com/peterspackman/occ/releases/tag/v0.9.7).
+2. Copy [`Run-CrystalClear.ps1`](tools/crystal_habit/occ-crystalclear-package/Run-CrystalClear.ps1) to `Documents\OCC-CrystalClear`. Extract the archive there so `occ-0.9.7-windows-x86_64\bin\occ.exe` and `occ-0.9.7-windows-x86_64\share\occ` sit beneath the same folder as the launcher script. Keep the full archive layout. The launcher sets `OCC_DATA_PATH` for its runs.
+3. In **Advanced → Crystal Habit → Program paths**, browse to `Run-CrystalClear.ps1` if it is in a different folder. The read-only **OCC executable** field shows the path the launcher will use and whether the file was found. Configure CrystoGen and CGAspects there for the full workflow.
+
+The main Builder's **Settings** also shows the resolved OCC executable. The **About** window identifies OCC as the engine for CrystalClear.
 
 Method references:
 

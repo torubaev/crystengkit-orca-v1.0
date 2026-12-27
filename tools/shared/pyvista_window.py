@@ -71,35 +71,75 @@ def copy_pyvista_screenshot_to_clipboard(plotter: Any) -> None:
             kernel32.GlobalFree(handle)
 
 
-def bring_pyvista_window_to_front(plotter: Any, delay_s: float = 0.25) -> None:
-    """Best-effort foreground activation for a PyVista render window."""
+def bring_pyvista_window_to_front(
+    plotter: Any, delay_s: float = 0.25, *, activate: bool = True,
+) -> None:
+    """Raise the plotter's Windows render window, optionally giving it focus."""
+    if plotter is None or os.name != "nt":
+        return
 
-    def worker() -> None:
+    def raise_window() -> None:
+        import ctypes
+        import re
+
         try:
-            if delay_s > 0:
-                time.sleep(delay_s)
             render_window = getattr(plotter, "ren_win", None) or getattr(plotter, "render_window", None)
             if render_window is None:
                 return
-            handle = None
-            for attr in ("GetGenericWindowId", "GetWindowId"):
-                getter = getattr(render_window, attr, None)
-                if callable(getter):
-                    handle = getter()
-                    if handle:
-                        break
-            if not handle or os.name != "nt":
-                return
-            hwnd = int(handle)
-            import ctypes
-
             user32 = ctypes.windll.user32
-            flags = 0x0001 | 0x0002 | 0x0040
-            user32.ShowWindow(hwnd, 5)
-            user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)
-            user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)
-            user32.SetForegroundWindow(hwnd)
-        except Exception:
-            pass
+            for name in ("GetGenericWindowId", "GetWindowId"):
+                getter = getattr(render_window, name, None)
+                handle = getter() if callable(getter) else None
+                if isinstance(handle, (str, bytes)):
+                    if isinstance(handle, bytes):
+                        handle = handle.decode("ascii", errors="replace")
+                    match = re.fullmatch(r"_(\w+)_p_void", handle)
+                    handle = int(match[1], 16) if match else 0
+                if handle and user32.IsWindow(ctypes.c_void_p(int(handle))):
+                    break
+            else:
+                return
+
+            hwnd = ctypes.c_void_p(int(handle))
+            flags = 0x0001 | 0x0002 | 0x0010 | 0x0040  # Keep size, position, and focus.
+            if activate:
+                user32.ShowWindow(hwnd, 5)
+                user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, flags)
+                user32.SetWindowPos(hwnd, ctypes.c_void_p(-2), 0, 0, 0, 0, flags)
+                user32.SetForegroundWindow(hwnd)
+            else:
+                if user32.IsIconic(hwnd):
+                    user32.ShowWindow(hwnd, 4)  # Restore without activation.
+                user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags)
+        except (AttributeError, RuntimeError, TypeError, ValueError, OSError):
+            return
+
+    if delay_s <= 0:
+        raise_window()
+        return
+
+    def worker() -> None:
+        time.sleep(delay_s)
+        raise_window()
 
     threading.Thread(target=worker, daemon=True).start()
+
+
+def bind_pyvista_controls(window: Any, get_plotter: Any) -> None:
+    """Raise a live viewer when its Tk control window is clicked or focused."""
+    pending = False
+
+    def raise_viewer() -> None:
+        nonlocal pending
+        pending = False
+        if window.winfo_viewable():
+            bring_pyvista_window_to_front(get_plotter(), delay_s=0, activate=False)
+
+    def schedule_raise(_event: Any) -> None:
+        nonlocal pending
+        if not pending:
+            pending = True
+            window.after_idle(raise_viewer)
+
+    window.bind("<ButtonPress-1>", schedule_raise, add="+")
+    window.bind("<FocusIn>", schedule_raise, add="+")

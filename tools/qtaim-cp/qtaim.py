@@ -58,7 +58,7 @@ if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
 from app_identity import configure_tk_window_identity, install_dev_reload_shortcut, set_windows_app_id
 from shared.tk_helpers import bind_mousewheel_to_canvas, configure_builder_ui_style, executable_filetypes, keep_entry_end_visible, load_header_icon, open_external_url
-from shared.pyvista_window import bring_pyvista_window_to_front, save_pyvista_screenshot
+from shared.pyvista_window import bind_pyvista_controls, bring_pyvista_window_to_front, save_pyvista_screenshot
 from shared.molecule_style import add_mesh_safe, cylinder_between, molecule_material_parameters
 from shared.multiwfn_locator import find_multiwfn, find_multiwfn_deep
 from shared.window_layout import compute_visualization_layout, place_visualization_windows
@@ -3062,6 +3062,7 @@ class QTAIMGui(ttk.Frame):
 
         self.viewer_controls_window = tk.Toplevel(self)
         self.viewer_controls_window.title("QTAIM Viewer Controls")
+        bind_pyvista_controls(self.viewer_controls_window, lambda: self.plotter)
         self.viewer_controls_window.geometry("390x720")
         self.viewer_controls_window.minsize(350, 560)
         configure_builder_ui_style(self.viewer_controls_window)
@@ -4067,6 +4068,7 @@ class QTAIMGui(ttk.Frame):
         win = tk.Toplevel(self)
         self.bcp_manager_window = win
         win.title("Manual BCP management")
+        bind_pyvista_controls(win, lambda: self.plotter)
         win.geometry("720x600")
         outer = ttk.Frame(win, padding=12)
         outer.pack(fill="both", expand=True)

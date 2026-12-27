@@ -132,7 +132,6 @@ MONITOR_ACTION_BUTTONS = (
     ("document", "Open .out", "open_last_output"),
     ("folder", "Open folder", "open_last_output_folder"),
     ("summary", "Show summary", "show_project_summary"),
-    ("sparkle", "Ask AI about progress", "open_ai_progress_prompt"),
     ("clear", "Clear monitor", "clear_monitor"),
 )
 
@@ -611,9 +610,12 @@ class AttachedOrcaProcess:
         os.kill(self.pid, getattr(signal, "SIGKILL", 9))
 
 
-def normalize_news_text(value: object, limit: int) -> str:
-    text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
-    text = re.sub(r"\s+", " ", text)
+def normalize_news_text(value: object, limit: int, *, multiline: bool = False) -> str:
+    raw = str(value or "")
+    if multiline:
+        text = "\n".join(" ".join(line.split()) for line in raw.splitlines() if line.strip())
+    else:
+        text = " ".join(raw.split())
     if len(text) > limit:
         text = text[: max(0, limit - 3)].rstrip() + "..."
     return text
@@ -656,20 +658,24 @@ def validate_startup_news(raw: object) -> Dict:
     content = raw.get("content", {})
     if not isinstance(content, dict):
         content = {}
-    content_type = str(content.get("type", "text")).strip().lower()
+    content_type = str(content.get("type", raw.get("content_type", "text"))).strip().lower()
     if content_type not in {"text", "markdown", "html", "image"}:
         content_type = "text"
     message = normalize_news_text(
         content.get("summary", raw.get("message", "No current online news available.")),
         STARTUP_NEWS_MESSAGE_LIMIT,
+        multiline=True,
     )
     latest_version = normalize_news_text(raw.get("latest_version", ""), 32)
     if latest_version and semantic_version_tuple(latest_version) > semantic_version_tuple(APP_VERSION):
-        message = normalize_news_text(f"Update available: version {latest_version}. {message}", STARTUP_NEWS_MESSAGE_LIMIT)
+        message = normalize_news_text(
+            f"Update available: version {latest_version}.\n{message}",
+            STARTUP_NEWS_MESSAGE_LIMIT, multiline=True,
+        )
     details_url = normalize_news_text(raw.get("details_url", ""), 240)
     if not is_valid_news_url(details_url):
         details_url = ""
-    content_url = normalize_news_text(content.get("url", details_url), 240)
+    content_url = normalize_news_text(content.get("url", raw.get("content_url", details_url)), 240)
     if not is_valid_news_url(content_url):
         content_url = details_url
     default_action_labels = {
@@ -679,7 +685,7 @@ def validate_startup_news(raw: object) -> Dict:
         "image": "View image",
     }
     action_label = normalize_news_text(
-        content.get("action_label", default_action_labels[content_type]),
+        content.get("action_label", raw.get("action_label", default_action_labels[content_type])),
         32,
     ) or default_action_labels[content_type]
     return {
@@ -975,7 +981,7 @@ class StartupSplash:
     def _allow_close(self):
         if self.closed:
             return
-        if self.ready and not self.require_continue:
+        if self.ready and self.news and not self.require_continue:
             self.close()
 
     def _center(self):
@@ -1004,16 +1010,27 @@ class StartupSplash:
         dismissed = set(settings.get("dismissed_message_ids", []))
         message_id = self.news.get("message_id", "")
         force_show = bool(self.news.get("force_show"))
-        if message_id and message_id in dismissed and not force_show:
+        already_dismissed = bool(message_id and message_id in dismissed and not force_show)
+        message = self.news.get("message", "")
+        has_news = bool(message_id and message and message != "No current online news available.")
+        if already_dismissed:
             self.news_message_var.set("CrystEngKit-ORCA is ready.")
         else:
-            message = self.news.get("message", "")
             if not message or message == "No current online news available.":
                 message = "CrystEngKit-ORCA is ready."
             self.news_message_var.set(message)
         self.release_button.configure(state="normal")
         self.release_button.configure(text=self.news.get("action_label", "Release notes"))
-        self.require_continue = force_show or self.news.get("severity") == "critical"
+        self.window.update_idletasks()
+        height = max(300, self.window.winfo_reqheight())
+        if height != self.window.winfo_height():
+            self.window.geometry(f"600x{height}")
+            self._center()
+        self.require_continue = force_show or (
+            not already_dismissed and (has_news or self.news.get("severity") == "critical")
+        )
+        if (time.monotonic() - self.created_at) * 1000 >= STARTUP_SPLASH_MIN_VISIBLE_MS:
+            self._allow_close()
 
     def open_details(self):
         url = self.news.get("content_url", "") or self.news.get("details_url", "") or f"{GITHUB_URL}/releases"
@@ -1034,7 +1051,7 @@ class StartupSplash:
         if not self.require_continue:
             elapsed_ms = int((time.monotonic() - self.created_at) * 1000)
             remaining_ms = max(0, STARTUP_SPLASH_MIN_VISIBLE_MS - elapsed_ms)
-            self.master.after(remaining_ms, self.close)
+            self.master.after(remaining_ms, self._allow_close)
 
     def close(self):
         if self.closed:
@@ -7087,8 +7104,37 @@ class App(tk.Tk):
             ("NCI Python command:", self.nci_python_var, self._browse_executable_into),
             ("QTAIM Python command (3.9+):", self.qtaim_python_var, self._browse_executable_into),
         ]
+        download_urls = {
+            "ORCA executable:": "https://orcaforum.kofo-mpg.de/filebase/",
+            "Open Babel executable:": "https://github.com/openbabel/openbabel/releases",
+            "Multiwfn executable:": "https://www.umsyar.com/multiwfn/download.html",
+            "CGAspects executable:": "https://crystogen.org/download",
+            "USPEX executable:": "https://uspex-team.org/lab/uspex/downloads",
+            "OCC executable (Crystal Habit):": "https://github.com/peterspackman/occ/releases/tag/v0.9.7",
+            "CrystoGen executable:": "https://crystogen.org/download",
+        }
+        program_roles = {
+            "ORCA executable:": "Required to run ORCA calculations. The provider requires an account.",
+            "Multiwfn executable:": "Required for Multiwfn-based ESP, NCI, ELF, and QTAIM analysis.",
+            "USPEX executable:": "Optional crystal structure prediction. The provider requires registration.",
+            "CrystoGen executable:": "Optional Crystal Habit growth simulation. Uses the vendor's license key.",
+            "CGAspects executable:": "Optional Crystal Habit morphology viewer.",
+            "OCC executable (Crystal Habit):": "Optional CrystalClear engine. Windows Setup can install it automatically.",
+        }
+
+        def add_program_label(label, row, pady):
+            widget = ttk.Label(win, text=label)
+            widget.grid(row=row, column=0, sticky="w", padx=10, pady=pady)
+            url = download_urls.get(label)
+            if url:
+                widget.configure(foreground="#1d4ed8", cursor="hand2", takefocus=True)
+                for event in ("<Button-1>", "<Return>", "<space>"):
+                    widget.bind(event, lambda _event, target=url: webbrowser.open(target, new=2))
+                role = program_roles.get(label)
+                ToolTip(widget, f"{role}\n{url}" if role else url)
+
         for row, (label, var, browse_func) in enumerate(fields):
-            ttk.Label(win, text=label).grid(row=row, column=0, sticky="w", padx=10, pady=(10 if row == 0 else 6, 0))
+            add_program_label(label, row, (10 if row == 0 else 6, 0))
             entry = ttk.Entry(win, textvariable=var, width=36)
             keep_entry_end_visible(entry, var)
             entry.grid(row=row, column=1, sticky="ew", padx=(6, 6), pady=(10 if row == 0 else 6, 0))
@@ -7101,9 +7147,37 @@ class App(tk.Tk):
                     command = lambda v=var, fn=browse_func: fn(v)
                 ttk.Button(win, text="Browse...", command=command).grid(row=row, column=2, padx=(0, 10), pady=(10 if row == 0 else 6, 0))
 
+        occ_text = "Unavailable. See the README for OCC setup."
+        crystogen_text = "Configure in Advanced → Crystal Habit → Program paths."
+        try:
+            habit_module = self._load_embedded_tool_module("crystal_habit", str(DEFAULT_CRYSTAL_HABIT_SCRIPT))
+            habit_panel = self.embedded_tool_controllers.get("crystal_habit")
+            launcher = (Path(habit_panel.crystalclear_var.get()) if habit_panel is not None
+                        else habit_module.default_crystalclear_launcher())
+            occ_path = habit_module.crystalclear_occ_executable(launcher)
+            occ_text = str(occ_path) if occ_path.is_file() else f"Not found: {occ_path}"
+            crystogen_path = Path(habit_panel.crystogen_var.get()) if habit_panel is not None else habit_module.DEFAULT_CRYSTOGEN
+            if crystogen_path.is_file():
+                crystogen_text = str(crystogen_path)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            pass
+        for row, (label, value) in enumerate((
+            ("OCC executable (Crystal Habit):", occ_text),
+            ("CrystoGen executable:", crystogen_text),
+        ), start=len(fields)):
+            add_program_label(label, row, (6, 0))
+            entry = ttk.Entry(win, width=36)
+            entry.insert(0, value)
+            entry.configure(state="readonly")
+            entry.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(6, 10), pady=(6, 0))
+
         launcher_options = ttk.Frame(win)
-        launcher_options.grid(row=len(fields), column=0, columnspan=3, sticky="ew", padx=10, pady=(8, 0))
-        ttk.Label(launcher_options, text="ORCA output opens automatically after a completed run.").grid(row=0, column=0, columnspan=2, sticky="w")
+        launcher_options.grid(row=len(fields) + 2, column=0, columnspan=3, sticky="ew", padx=10, pady=(8, 0))
+        ttk.Label(
+            launcher_options,
+            text="Click a blue program name to open its official download page. Install tools as needed, then use Browse or Crystal Habit → Program paths.",
+            wraplength=440, justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(launcher_options, text="AI website for progress comments:").grid(row=1, column=0, sticky="w", pady=(8, 0))
         ttk.Combobox(
             launcher_options,
@@ -7114,7 +7188,7 @@ class App(tk.Tk):
         ).grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
 
         buttons = ttk.Frame(win)
-        buttons.grid(row=len(fields) + 1, column=0, columnspan=3, sticky="e", padx=10, pady=12)
+        buttons.grid(row=len(fields) + 3, column=0, columnspan=3, sticky="e", padx=10, pady=12)
 
         def save_and_close():
             try:
@@ -7129,7 +7203,7 @@ class App(tk.Tk):
         ttk.Button(buttons, text="Auto-search", command=self._auto_locate_launcher_defaults).grid(row=0, column=2, padx=(6, 0))
         settings_width = self._screen_width_fraction(0.44, 560)
         settings_min_width = self._screen_width_fraction(0.36, 500)
-        self._prepare_dialog_window(win, settings_width, 520, settings_min_width, 420)
+        self._prepare_dialog_window(win, settings_width, 580, settings_min_width, 420)
         win.deiconify()
         win.grab_set()
 
@@ -7178,7 +7252,11 @@ class App(tk.Tk):
             ttk.Label(box, image=icon).grid(row=0, column=0, rowspan=8, sticky="n", padx=(0, 18))
 
         ttk.Label(box, text="Orca input builder", font=("Segoe UI", 12, "bold")).grid(row=0, column=1, sticky="w")
-        ttk.Label(box, text="Build ORCA and Gaussian input files from CIF and XYZ structures.", justify="left", wraplength=380).grid(row=1, column=1, sticky="w", pady=(8, 0))
+        ttk.Label(
+            box,
+            text="Build ORCA and Gaussian input files from CIF and XYZ structures. Crystal Habit Simulation uses OCC to run CrystalClear.",
+            justify="left", wraplength=380,
+        ).grid(row=1, column=1, sticky="w", pady=(8, 0))
         ttk.Separator(box, orient="horizontal").grid(row=2, column=1, sticky="ew", pady=(12, 8))
         ttk.Label(box, text="GitHub", justify="left", font=("Segoe UI", 9, "bold")).grid(row=3, column=1, sticky="w")
         github_link = ttk.Label(box, text=GITHUB_URL, foreground="#1d4ed8", cursor="hand2", justify="left")
@@ -10737,9 +10815,10 @@ class App(tk.Tk):
             brand = ttk.Label(heading, image=logo or "", text="" if logo else "ChatGPT", anchor="w")
             brand.image = logo
             brand.grid(row=0, column=0, sticky="w")
-            close = ttk.Button(heading, text="×", width=3, command=panel.grid_remove)
+            close = ttk.Label(heading, text="close ×", cursor="hand2", takefocus=True)
             close.grid(row=0, column=1, sticky="e")
-            ToolTip(close, "Close ChatGPT sidebar")
+            for event in ("<Button-1>", "<Return>", "<space>"):
+                close.bind(event, lambda _event: panel.grid_remove())
             self.chatgpt_status = tk.StringVar()
             status = ttk.Label(
                 panel, textvariable=self.chatgpt_status,
@@ -10748,7 +10827,7 @@ class App(tk.Tk):
 
             def update_status_layout(*_args):
                 if self.chatgpt_status.get():
-                    status.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+                    status.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 0))
                 else:
                     status.grid_remove()
 
@@ -10790,6 +10869,9 @@ class App(tk.Tk):
             question_scroll.grid(row=5, column=1, sticky="ns", pady=(8, 0))
             self.chatgpt_question.configure(yscrollcommand=question_scroll.set)
             self.chatgpt_question.bind("<Control-Return>", self._send_chatgpt_from_keyboard)
+            self.chatgpt_question.bind("<Return>", self._send_chatgpt_from_keyboard)
+            # Let Tk's Text class handle Shift+Enter as ordinary newline insertion.
+            self.chatgpt_question.bind("<Shift-Return>", lambda _event: None)
             self.chatgpt_attach_input = tk.BooleanVar(value=False)
             self.chatgpt_attach_output = tk.BooleanVar(value=False)
             for row, label, variable in (
@@ -10798,7 +10880,12 @@ class App(tk.Tk):
             ):
                 ttk.Checkbutton(panel, text=label, variable=variable).grid(row=row, column=0, columnspan=2, sticky="w")
             actions = ttk.Frame(panel)
-            actions.grid(row=8, column=0, columnspan=2, sticky="e", pady=(8, 0))
+            actions.grid(row=9, column=0, columnspan=2, sticky="e", pady=(8, 0))
+            self.chatgpt_progress = ttk.Button(
+                panel, text="Share Output Tail", state="disabled",
+                command=lambda: self._send_chatgpt_question(progress=True),
+            )
+            self.chatgpt_progress.grid(row=8, column=0, sticky="w", pady=(8, 0))
             self.chatgpt_send = ttk.Button(actions, text="Send", state="disabled", command=self._send_chatgpt_question)
             self.chatgpt_send.pack(side="left", padx=(0, 6))
             self.chatgpt_apply = ttk.Button(actions, text="Apply", state="disabled", command=self._apply_chatgpt_edit)
@@ -10843,6 +10930,7 @@ class App(tk.Tk):
             self.chatgpt_signin_button.grid_remove()
             self.chatgpt_question.configure(state="normal")
             self.chatgpt_send.configure(state="normal")
+            self.chatgpt_progress.configure(state="normal")
 
         threading.Thread(target=worker, daemon=True).start()
         self.after(150, poll)
@@ -10911,31 +10999,41 @@ class App(tk.Tk):
         self._send_chatgpt_question()
         return "break"
 
-    def _send_chatgpt_question(self):
-        if self.chatgpt_send.instate(["disabled"]) or self.chatgpt_question.tag_ranges("prompt_hint"):
+    def _send_chatgpt_question(self, *, progress=False):
+        if self.chatgpt_send.instate(["disabled"]):
             return
-        question = self.chatgpt_question.get("1.0", "end-1c").strip()
+        if not progress and self.chatgpt_question.tag_ranges("prompt_hint"):
+            return
+        question = (
+            "How is the ORCA calculation progressing?" if progress
+            else self.chatgpt_question.get("1.0", "end-1c").strip()
+        )
         if not question:
             return
-        snapshot = self._chatgpt_input_snapshot() if self.chatgpt_attach_input.get() else None
+        snapshot = self._chatgpt_input_snapshot() if not progress and self.chatgpt_attach_input.get() else None
         if snapshot and (not snapshot[2].strip() or len(snapshot[2]) > 60000):
             self.chatgpt_status.set("Use Show input first. The sidebar accepts previews up to 60,000 characters.")
             return
         output_path = None
         output_tail = ""
-        if self.chatgpt_attach_output.get():
+        if progress or self.chatgpt_attach_output.get():
             output_path = self.last_output_path
             self._sync_active_output_buffer()
             output_tail = self.output_buffers.get("monitor", "")[-24000:]
+        if progress and not output_path and not output_tail.strip():
+            self.chatgpt_status.set("No ORCA job output is available to share.")
+            return
         access_token = self.chatgpt_session[2]["access_token"]
         history = self.chatgpt_history[-8:]
         result = queue.Queue()
         self.chatgpt_proposal = None
         self.chatgpt_apply.configure(state="disabled")
         self.chatgpt_send.configure(state="disabled")
-        self.chatgpt_question.delete("1.0", "end")
-        if self.focus_get() != self.chatgpt_question:
-            self._show_chatgpt_prompt_hint()
+        self.chatgpt_progress.configure(state="disabled")
+        if not progress:
+            self.chatgpt_question.delete("1.0", "end")
+            if self.focus_get() != self.chatgpt_question:
+                self._show_chatgpt_prompt_hint()
         self.chatgpt_status.set("Waiting for ChatGPT…")
         self._append_chatgpt_text("user", question)
 
@@ -10954,8 +11052,12 @@ class App(tk.Tk):
                         payload["job_output_tail"] = stream.read(24000).decode("utf-8", errors="replace")
                 elif output_tail:
                     payload["job_output_tail"] = output_tail
+                if progress:
+                    if not payload.get("job_output_tail", "").strip():
+                        raise RuntimeError("No ORCA job output is available to share.")
+                    payload["request_mode"] = "orca_progress"
                 message = {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}
-                result.put((ask_chatgpt(access_token, [*history, message]), None))
+                result.put((ask_chatgpt(access_token, [message] if progress else [*history, message]), None))
             except RuntimeError as exc:
                 result.put((None, str(exc)))
             except Exception as exc:
@@ -10968,12 +11070,14 @@ class App(tk.Tk):
                 self.after(150, poll)
                 return
             self.chatgpt_send.configure(state="normal")
+            self.chatgpt_progress.configure(state="normal")
             if error:
                 self.chatgpt_status.set(error)
                 if error.startswith("ChatGPT returned HTTP 401."):
                     self.chatgpt_session = None
                     self.chatgpt_history.clear()
                     self.chatgpt_send.configure(state="disabled")
+                    self.chatgpt_progress.configure(state="disabled")
                     self.chatgpt_question.configure(state="disabled")
                     self.chatgpt_signin_button.configure(state="normal")
                     self.chatgpt_signin_button.grid()

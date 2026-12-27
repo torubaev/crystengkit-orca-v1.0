@@ -1,6 +1,6 @@
 # Crystal Habit Builder
 
-Crystal Habit Builder predicts solvent-dependent crystal morphology from a CIF structure. It runs CrystalClear for interaction and facet energetics, passes the results to CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulation, and opens the resulting morphology in CGAspects.
+Crystal Habit Builder predicts solvent-dependent crystal morphology from a CIF structure. It runs CrystalClear through OCC for interaction and facet energetics, passes the results to CrystalGrower/CrystoGen for kinetic Monte Carlo growth simulation, and opens the resulting morphology in CGAspects.
 
 It is available inside the CrystEngKit-ORCA Input Builder under **Advanced**, where it automatically reuses the currently loaded CIF. It can also run as a standalone Windows application.
 
@@ -11,6 +11,8 @@ Method references:
 - [CrystEngKit-ORCA main README](../../README.md)
 
 ## Start
+
+Install the Windows OCC executable and data separately using the [OCC installation steps](../../README.md#install-occ-for-crystal-habit-on-windows). In **Program paths…**, select `Run-CrystalClear.ps1`. The **OCC executable** field shows the derived path and whether the executable exists. The launcher reads OCC data from the `share\occ` folder in the extracted distribution.
 
 Double-click `Launch-Crystal-Habit-GUI.bat`, or run:
 

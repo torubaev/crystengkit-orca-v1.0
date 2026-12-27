@@ -56,3 +56,13 @@ and checksums from different releases do not become mixed.
 Publish the full installer, web bootstrapper, and both generated `.sha256`
 files in the same GitHub release tagged `v<version>`. The bootstrapper embeds
 the full installer's exact release URL and SHA-256 checksum.
+
+## External programs and Windows Setup
+
+In the Builder's **Settings**, click a blue program name to open the official download page. Hover over the name to see the address and what the program is used for. Settings stays open so you can return and select the executable after installation. Set the Crystal Habit-specific paths under **Advanced → Crystal Habit → Program paths**.
+
+- **OCC / CrystalClear:** The optional **Download and install OCC 0.9.7 for Crystal Habit Simulation** task downloads the 19.5 MB archive from the [official OCC release](https://github.com/peterspackman/occ/releases/tag/v0.9.7), verifies its SHA-256, and extracts it beside the bundled `Run-CrystalClear.ps1` launcher. The extracted distribution takes about 88 MB. CrystalClear runs as `occ cg` and requires no separate download. Existing compatible OCC installations in `Documents\OCC-CrystalClear` are reused.
+- **Open Babel and Microsoft MPI:** Setup already offers optional installation tasks. Open Babel downloads the official installer; Microsoft MPI is installed through winget.
+- **ORCA and USPEX:** Obtain them from the providers using the [ORCA account and license process](https://www.faccts.de/docs/orca/6.1/tutorials/first_steps/install.html#register-for-download) and [USPEX registration](https://uspex-team.org/lab/uspex/downloads).
+- **CrystoGen and CGAspects:** Follow the [vendor's download and license-key process](https://crystogen.org/download), then set their paths in Crystal Habit. These are separate programs from OCC / CrystalClear.
+- **Multiwfn:** Use the [project download page](https://www.umsyar.com/multiwfn/download.html) to review its terms and choose the Windows archive, then select the executable in Builder Settings.

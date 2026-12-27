@@ -1,5 +1,16 @@
 # CrystEngKit-ORCA news
 
+## Development build highlights
+
+- **Crystal Habit Simulation.** Use a CIF to simulate solvent-dependent crystal growth and visualize the predicted morphology. Saved projects can be reopened and resumed.
+- **Electron Localization Function (ELF).** Generate ELF cubes from wavefunction files with Multiwfn or open existing ELF cubes. Inspect 3D isosurfaces and 2D slices.
+- **USPEX integration.** Launch and monitor crystal structure prediction jobs from the Builder using a separately installed USPEX executable.
+- **Native xTB pre-optimization before DFT.** Pre-optimize the geometry before the main ORCA DFT calculation, with options for hydrogen-only relaxation or restricted geometry.
+- **Improved import from ChemDraw.** The Builder can now import 2D CDXML/CDXM drawings directly and generate a starting geometry for inspection and optimization. Binary CDX still uses Open Babel.
+- **ChatGPT Assistant sidebar.** Sign in with your ChatGPT account to ask about CrystEngKit, get a brief ORCA progress update with **Share Output Tail**, or review and apply proposed changes to the input preview.
+
+This preview is for the development build. The published v1.1.18 installers are covered below.
+
 ## Version 1.1.18 — August 29, 2026
 
 CrystEngKit-ORCA 1.1.18 expands TD-DFT workflows and improves calculation reliability, portability, and visualization.

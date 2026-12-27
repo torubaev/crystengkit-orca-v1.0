@@ -18,6 +18,7 @@ if str(TOOLS_ROOT) not in sys.path:
 
 from shared.multiwfn_locator import find_multiwfn
 from shared.pyvista_window import (
+    bind_pyvista_controls,
     bring_pyvista_window_to_front,
     copy_pyvista_screenshot_to_clipboard,
     save_pyvista_screenshot,
@@ -363,6 +364,7 @@ class ToolPanel(ttk.Frame):
             self._viewer_controls.deiconify(); self._viewer_controls.lift(); return
         win = tk.Toplevel(self); self._viewer_controls = win
         win.title("ELF Viewer Controls"); win.attributes("-topmost", True)
+        bind_pyvista_controls(win, lambda: self._plotter)
         frame = ttk.Frame(win, padding=10); frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="ELF isovalue").grid(row=0, column=0, sticky="w")
         ttk.Spinbox(frame, from_=0.01, to=1.0, increment=0.01, textvariable=self.isovalue,

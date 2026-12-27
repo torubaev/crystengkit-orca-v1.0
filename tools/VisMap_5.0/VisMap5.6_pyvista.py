@@ -57,7 +57,7 @@ if str(TOOLS_ROOT) not in sys.path:
 from app_identity import configure_tk_window_identity, install_dev_reload_shortcut, set_windows_app_id
 from shared.window_layout import compute_visualization_layout, place_visualization_windows
 from shared.tk_helpers import bind_mousewheel_to_canvas, executable_filetypes, install_edit_context_menu, keep_entry_end_visible, load_header_icon, open_external_url
-from shared.pyvista_window import bring_pyvista_window_to_front, save_pyvista_screenshot
+from shared.pyvista_window import bind_pyvista_controls, bring_pyvista_window_to_front, save_pyvista_screenshot
 from shared.molecule_style import cylinder_between
 from shared.multiwfn_locator import find_multiwfn as find_shared_multiwfn
 
@@ -2308,6 +2308,7 @@ def launch_gui(initial_inputfile=None, initial_nproc="8", initial_mode="old", in
 
     viewer_controls_window = tk.Toplevel(root)
     viewer_controls_window.title("ESP Viewer Controls")
+    bind_pyvista_controls(viewer_controls_window, lambda: (VIEWER_STATE or {}).get("plotter"))
     viewer_controls_window.geometry("370x720")
     viewer_controls_window.minsize(340, 600)
     viewer_controls_window.configure(background=app_bg)

@@ -1,6 +1,6 @@
 # OCC CrystalClear solvent-comparison procedure
 
-This folder contains a standalone official OCC v0.9.7 Windows installation and a reusable launcher for equilibrium (Wulff) crystal morphology calculations. It does not modify CrystalExplorer and it is not CrystalGrower kinetic Monte Carlo.
+This folder contains a reusable launcher for equilibrium (Wulff) crystal morphology calculations. Install the official OCC v0.9.7 Windows distribution separately using the [installation instructions](../../../README.md#install-occ-for-crystal-habit-on-windows).
 
 ## Installed executable
 
@@ -8,7 +8,7 @@ This folder contains a standalone official OCC v0.9.7 Windows installation and a
 
 Version verified: `occ 0.9.7 (c9803d157)`.
 
-OCC requires `OCC_DATA_PATH` to point to `occ-0.9.7-windows-x86_64\share\occ`. The installer configured that user environment variable, and `Run-CrystalClear.ps1` also sets it for every run so a newly opened shell is not required.
+OCC requires `OCC_DATA_PATH` to point to `occ-0.9.7-windows-x86_64\share\occ`. `Run-CrystalClear.ps1` sets it for every run.
 
 ## Run a solvent comparison
 

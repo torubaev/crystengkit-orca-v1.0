@@ -5,14 +5,14 @@
   "title": "CrystEngKit-ORCA startup news",
   "content": {
     "type": "markdown",
-    "summary": "CrystEngKit-ORCA 1.1.18 expands TD-DFT workflows and improves calculation reliability, portability, and visualization.",
+    "summary": "• Crystal Habit Simulation\n• Electron Localization Function (ELF)\n• USPEX integration\n• Native xTB pre-optimization before DFT\n• Improved import from ChemDraw\n• ChatGPT Assistant sidebar",
     "url": "https://github.com/torubaev/crystengkit-orca-v1.0/blob/main/app_metadata/NEWS.md",
     "action_label": "Read news"
   },
-  "message": "CrystEngKit-ORCA 1.1.18 expands TD-DFT workflows and improves calculation reliability, portability, and visualization.",
-  "details_url": "https://github.com/torubaev/crystengkit-orca-v1.0/releases/tag/v1.1.18",
+  "message": "• Crystal Habit Simulation\n• Electron Localization Function (ELF)\n• USPEX integration\n• Native xTB pre-optimization before DFT\n• Improved import from ChemDraw\n• ChatGPT Assistant sidebar",
+  "details_url": "https://github.com/torubaev/crystengkit-orca-v1.0/blob/main/app_metadata/NEWS.md",
   "severity": "info",
-  "message_id": "2026-08-29-v1.1.18-release",
-  "show_until": "2026-11-30",
+  "message_id": "crystengkit-development-highlights-2026-12",
+  "show_until": "2027-03-31",
   "force_show": false
 }

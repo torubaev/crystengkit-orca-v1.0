@@ -92,6 +92,16 @@ CITATION_REFERENCE = (
 )
 CITATION_TEXT = f"Cite as: {CITATION_REFERENCE}"
 DEFAULT_CRYSTALCLEAR = Path.home() / "Documents" / "OCC-CrystalClear" / "Run-CrystalClear.ps1"
+
+
+def default_crystalclear_launcher() -> Path:
+    managed = APP_DIR / "occ-crystalclear-package" / "Run-CrystalClear.ps1"
+    for launcher in (DEFAULT_CRYSTALCLEAR, managed):
+        executable = crystalclear_occ_executable(launcher)
+        database = executable.parent.parent / "share" / "occ" / "solvent" / "smd.json"
+        if launcher.is_file() and executable.is_file() and database.is_file():
+            return launcher
+    return DEFAULT_CRYSTALCLEAR
 DEFAULT_CRYSTOGEN = APP_DIR / "tools" / "crystogen" / "crystogen.exe"
 DEFAULT_CGASPECTS = Path(r"C:\Program Files\CrystoGen\CGAspects\CGAspects.exe")
 ORCA_TOOLS = TOOLS_ROOT
@@ -287,7 +297,7 @@ class CrystalHabitApp(ttk.Frame):
         self.cif_var = tk.StringVar(value=initial_cif_path)
         suggested_output = default_results_folder(initial_cif_path)
         self.output_var = tk.StringVar(value=str(suggested_output) if suggested_output else "")
-        self.crystalclear_var = tk.StringVar(value=str(DEFAULT_CRYSTALCLEAR))
+        self.crystalclear_var = tk.StringVar(value=str(default_crystalclear_launcher()))
         self.crystogen_var = tk.StringVar(value=str(DEFAULT_CRYSTOGEN))
         self.cgaspects_var = (
             cgaspects_var if cgaspects_var is not None
@@ -727,9 +737,48 @@ class CrystalHabitApp(ttk.Frame):
             ("CGAspects executable", self.cgaspects_var, [("Executable", "*.exe")]),
         ]
         for row, (label, var, filetypes) in enumerate(entries):
-            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=5)
+            program_label = ttk.Label(frame, text=label)
+            program_label.grid(row=row, column=0, sticky="w", pady=5)
+            if var in (self.crystogen_var, self.cgaspects_var):
+                program_label.configure(foreground="#1d4ed8", cursor="hand2", takefocus=True)
+                for event in ("<Button-1>", "<Return>", "<space>"):
+                    program_label.bind(event, lambda _event: open_external_url("https://crystogen.org/download", parent=window))
             ttk.Entry(frame, textvariable=var, width=70).grid(row=row, column=1, sticky="ew", padx=6, pady=5)
             ttk.Button(frame, text="Browse…", command=lambda v=var, ft=filetypes: self._browse_program(v, ft)).grid(row=row, column=2, pady=5)
+        occ_path = tk.StringVar(master=window)
+        occ_status = tk.StringVar(master=window)
+
+        def show_occ_path(*_args) -> None:
+            script = self.crystalclear_var.get().strip()
+            executable = crystalclear_occ_executable(Path(script)) if script else None
+            occ_path.set(str(executable) if executable else "")
+            if executable is None:
+                occ_status.set("Choose the CrystalClear PowerShell script to locate OCC.")
+            elif executable.is_file():
+                occ_status.set("Found beside the CrystalClear launcher in the OCC installation folder.")
+            else:
+                occ_status.set("OCC not found. See the Crystal Habit README for installation instructions.")
+
+        show_occ_path()
+        trace_id = self.crystalclear_var.trace_add("write", show_occ_path)
+
+        def release_occ_trace(event) -> None:
+            if event.widget is window:
+                self.crystalclear_var.trace_remove("write", trace_id)
+
+        window.bind("<Destroy>", release_occ_trace, add="+")
+        occ_label = ttk.Label(frame, text="OCC executable", foreground="#1d4ed8", cursor="hand2", takefocus=True)
+        occ_label.grid(row=len(entries), column=0, sticky="w", pady=5)
+        for event in ("<Button-1>", "<Return>", "<space>"):
+            occ_label.bind(event, lambda _event: open_external_url(
+                "https://github.com/peterspackman/occ/releases/tag/v0.9.7", parent=window,
+            ))
+        ttk.Entry(frame, textvariable=occ_path, state="readonly", width=70).grid(
+            row=len(entries), column=1, sticky="ew", padx=6, pady=5,
+        )
+        ttk.Label(frame, textvariable=occ_status, wraplength=440).grid(
+            row=len(entries) + 1, column=1, columnspan=2, sticky="w", padx=6,
+        )
         frame.columnconfigure(1, weight=1)
         def close() -> None:
             if self._save_program_settings is not None:
@@ -741,7 +790,7 @@ class CrystalHabitApp(ttk.Frame):
             window.destroy()
 
         window.protocol("WM_DELETE_WINDOW", close)
-        ttk.Button(frame, text="Close", style="Primary.TButton", command=close).grid(row=len(entries), column=0, columnspan=3, pady=(12, 0))
+        ttk.Button(frame, text="Close", style="Primary.TButton", command=close).grid(row=len(entries) + 2, column=0, columnspan=3, pady=(12, 0))
 
     @staticmethod
     def _load_cgaspects_setting() -> str:

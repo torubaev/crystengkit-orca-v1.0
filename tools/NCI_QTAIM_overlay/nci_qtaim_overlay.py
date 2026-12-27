@@ -45,7 +45,7 @@ if str(TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(TOOLS_ROOT))
 from app_identity import install_dev_reload_shortcut
 from shared.tk_helpers import install_edit_context_menu, keep_entry_end_visible
-from shared.pyvista_window import bring_pyvista_window_to_front, save_pyvista_screenshot
+from shared.pyvista_window import bind_pyvista_controls, bring_pyvista_window_to_front, save_pyvista_screenshot
 NCI_MODULE_PATH = TOOLS_ROOT / "NCI_plot" / "nci_plotter.py"
 QTAIM_GRAPHICS_SETTINGS_PATH = Path.home() / ".qtaim_graphics_settings.json"
 QTAIM_MODULE_CANDIDATES = [
@@ -1520,6 +1520,7 @@ def open_quick_control_window(
     win = tk.Toplevel(parent)
     parent._nci_qtaim_quick_controls = win
     win.title("QTAIM + NCI controls")
+    bind_pyvista_controls(win, lambda: plotter)
     win.geometry("390x190")
     win.resizable(False, False)
 
