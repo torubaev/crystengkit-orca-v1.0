@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Union
 
 
-REQUIRED_PACKAGES = ["numpy", "pyvista", "matplotlib", "periodictable"]
+REQUIRED_PACKAGES = ["numpy", "pyvista", "matplotlib", "periodictable", "PyJWT[crypto]"]
 RECOMMENDED_PACKAGES = ["gemmi", "Pillow"]
 PACKAGE_IMPORT_NAMES = {
     "Pillow": "PIL",
@@ -286,6 +286,8 @@ def browse_for_installation_location(default_root: Path) -> Path:
 
 
 def package_found(package: str) -> bool:
+    if package == "PyJWT[crypto]":
+        return all(importlib.util.find_spec(name) is not None for name in ("jwt", "cryptography"))
     import_name = PACKAGE_IMPORT_NAMES.get(package, package)
     return importlib.util.find_spec(import_name) is not None
 
@@ -293,7 +295,7 @@ def package_found(package: str) -> bool:
 def package_version(package: str) -> str:
     try:
         import importlib.metadata as importlib_metadata
-        return importlib_metadata.version(package)
+        return importlib_metadata.version(package.partition("[")[0])
     except Exception:
         return ""
 

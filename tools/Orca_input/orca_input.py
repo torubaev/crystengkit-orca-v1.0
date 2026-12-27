@@ -19,6 +19,7 @@ import threading
 import time
 import tkinter as tk
 import json
+from difflib import unified_diff
 import urllib.error
 import urllib.request
 import webbrowser
@@ -4675,6 +4676,12 @@ class App(tk.Tk):
             icon_max_size=88,
         )
 
+        self._add_header_image_action(
+            header, 11, ICON_DIR / "openai_blossom_white.png",
+            "ChatGPT", self._toggle_chatgpt_sidebar,
+        )
+        self.chatgpt_sidebar = None
+
         self.workspace_host = ttk.Frame(self, style="Panel.TFrame")
         self.workspace_host.grid(row=1, column=0, sticky="nsew")
         self.workspace_host.rowconfigure(0, weight=1)
@@ -4775,10 +4782,12 @@ class App(tk.Tk):
             preopt_row, text="Restricted geometry", variable=self.preopt_restricted_var,
         )
         restricted.pack(side="left", padx=(8, 0))
-        InfoIcon(preopt_row, "Relax atoms near their starting positions.").pack(side="left")
         InfoIcon(
-            preopt_row, "Run a Native xTB optimization before the main ORCA job. The constraint checkbox freezes all non-hydrogen atoms in this stage. "
-            "Requires ORCA 6.1 or newer and an inline XYZ input.",
+            preopt_row,
+            "1. Pre-optimization runs a Native xTB optimization before the main ORCA job. "
+            "The constraint checkbox freezes all non-hydrogen atoms in this stage. "
+            "Requires ORCA 6.1 or newer and an inline XYZ input.\n\n"
+            "2. Restricted geometry relaxes atoms near their starting positions.",
         ).pack(side="left")
 
         setup = ttk.LabelFrame(setup_section, text="CALCULATION SETUP", padding=8)
@@ -10716,6 +10725,292 @@ class App(tk.Tk):
             return Path(self.last_output_path).read_text(encoding="utf-8", errors="replace")
         self._sync_active_output_buffer()
         return self.output_buffers.get("monitor", "")
+
+    def _toggle_chatgpt_sidebar(self):
+        if self.chatgpt_sidebar is None:
+            panel = ttk.Frame(self, style="Panel.TFrame", padding=12, width=300)
+            panel.columnconfigure(0, weight=1)
+            heading = ttk.Frame(panel, style="Panel.TFrame")
+            heading.grid(row=0, column=0, columnspan=2, sticky="ew")
+            heading.columnconfigure(0, weight=1)
+            logo = self._load_header_icon(ICON_DIR / "openai_blossom_black.png", max_size=32)
+            brand = ttk.Label(heading, image=logo or "", text="" if logo else "ChatGPT", anchor="w")
+            brand.image = logo
+            brand.grid(row=0, column=0, sticky="w")
+            close = ttk.Button(heading, text="×", width=3, command=panel.grid_remove)
+            close.grid(row=0, column=1, sticky="e")
+            ToolTip(close, "Close ChatGPT sidebar")
+            self.chatgpt_status = tk.StringVar()
+            status = ttk.Label(
+                panel, textvariable=self.chatgpt_status,
+                wraplength=220, justify="left",
+            )
+
+            def update_status_layout(*_args):
+                if self.chatgpt_status.get():
+                    status.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+                else:
+                    status.grid_remove()
+
+            self.chatgpt_status.trace_add("write", update_status_layout)
+            self.chatgpt_signin_button = ttk.Button(
+                panel, text="Continue with ChatGPT", command=self._start_chatgpt_signin,
+            )
+            self.chatgpt_signin_button.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+            panel.rowconfigure(3, weight=1)
+            self.chatgpt_transcript = tk.Text(panel, width=22, height=14, wrap="word", state="disabled")
+            scroll = ttk.Scrollbar(panel, command=self.chatgpt_transcript.yview)
+            self.chatgpt_transcript.configure(yscrollcommand=scroll.set)
+            self.chatgpt_transcript.grid(row=3, column=0, sticky="nsew", pady=(8, 0))
+            scroll.grid(row=3, column=1, sticky="ns", pady=(8, 0))
+            tools = ttk.Frame(panel, style="Panel.TFrame")
+            tools.grid(row=4, column=0, columnspan=2, sticky="e", pady=(6, 0))
+            for symbol, bottom in (("↑", False), ("↓", True)):
+                ttk.Button(tools, text=symbol, width=3,
+                           command=lambda end=bottom: self._jump_chatgpt_message(end)).pack(side="left", padx=(0, 4))
+            self.chatgpt_copy = ttk.Button(tools, text="⧉", width=3, state="disabled",
+                                           command=self._copy_chatgpt_reply)
+            self.chatgpt_copy.pack(side="left")
+            self.chatgpt_messages = []
+            self.chatgpt_current_message = None
+            for role, color, left, right in (("user", "#e0ecfc", 26, 8), ("assistant", "#eef0f3", 8, 26)):
+                self.chatgpt_transcript.tag_configure(
+                    role, background=color, foreground="#15263b", lmargin1=left,
+                    lmargin2=left, rmargin=right, spacing1=6, spacing3=6,
+                )
+            self.chatgpt_transcript.bind("<Button-1>", self._select_chatgpt_message, add="+")
+            self.chatgpt_transcript.bind("<KeyRelease>", self._select_chatgpt_message, add="+")
+            self.chatgpt_question = tk.Text(panel, width=22, height=7, wrap="word", state="disabled")
+            self.chatgpt_question.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+            self.chatgpt_question.tag_configure("prompt_hint", foreground="#64748b")
+            self.chatgpt_question.bind("<FocusIn>", self._clear_chatgpt_prompt_hint)
+            self.chatgpt_question.bind("<FocusOut>", self._show_chatgpt_prompt_hint)
+            self._show_chatgpt_prompt_hint()
+            question_scroll = ttk.Scrollbar(panel, orient="vertical", command=self.chatgpt_question.yview)
+            question_scroll.grid(row=5, column=1, sticky="ns", pady=(8, 0))
+            self.chatgpt_question.configure(yscrollcommand=question_scroll.set)
+            self.chatgpt_question.bind("<Control-Return>", self._send_chatgpt_from_keyboard)
+            self.chatgpt_attach_input = tk.BooleanVar(value=False)
+            self.chatgpt_attach_output = tk.BooleanVar(value=False)
+            for row, label, variable in (
+                (6, "Share current input preview", self.chatgpt_attach_input),
+                (7, "Share latest job output tail", self.chatgpt_attach_output),
+            ):
+                ttk.Checkbutton(panel, text=label, variable=variable).grid(row=row, column=0, columnspan=2, sticky="w")
+            actions = ttk.Frame(panel)
+            actions.grid(row=8, column=0, columnspan=2, sticky="e", pady=(8, 0))
+            self.chatgpt_send = ttk.Button(actions, text="Send", state="disabled", command=self._send_chatgpt_question)
+            self.chatgpt_send.pack(side="left", padx=(0, 6))
+            self.chatgpt_apply = ttk.Button(actions, text="Apply", state="disabled", command=self._apply_chatgpt_edit)
+            self.chatgpt_apply.pack(side="left")
+            self.chatgpt_history = []
+            self.chatgpt_proposal = None
+            self.chatgpt_sidebar = panel
+        if self.chatgpt_sidebar.winfo_manager():
+            self.chatgpt_sidebar.grid_remove()
+        else:
+            self.chatgpt_sidebar.grid(row=0, column=1, rowspan=3, sticky="nsew")
+
+    def _start_chatgpt_signin(self):
+        result = queue.Queue()
+        self.chatgpt_signin_button.configure(state="disabled")
+        self.chatgpt_status.set("Complete sign-in in your browser.")
+
+        def worker():
+            try:
+                if __package__:
+                    from .chatgpt_signin import sign_in
+                else:
+                    from chatgpt_signin import sign_in
+                result.put((sign_in(), None))
+            except RuntimeError as exc:
+                result.put((None, str(exc)))
+            except Exception as exc:
+                result.put((None, f"ChatGPT sign-in failed ({type(exc).__name__})."))
+
+        def poll():
+            try:
+                session, error = result.get_nowait()
+            except queue.Empty:
+                self.after(150, poll)
+                return
+            if error:
+                self.chatgpt_status.set(error)
+                self.chatgpt_signin_button.configure(state="normal")
+                return
+            self.chatgpt_session = session
+            self.chatgpt_status.set("")
+            self.chatgpt_signin_button.grid_remove()
+            self.chatgpt_question.configure(state="normal")
+            self.chatgpt_send.configure(state="normal")
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(150, poll)
+
+    def _append_chatgpt_text(self, role, text, diff=""):
+        transcript = self.chatgpt_transcript
+        transcript.configure(state="normal")
+        start = transcript.index("end-1c")
+        title = "You" if role == "user" else "ChatGPT"
+        display = f"{title}\n{text}"
+        if diff:
+            display += f"\n\n{diff}"
+        transcript.insert("end-1c", display + "\n", (role,))
+        end = transcript.index("end-1c -1c")
+        transcript.insert("end-1c", "\n", ())
+        message = (start, end, role, text)
+        self.chatgpt_messages.append(message)
+        self._set_chatgpt_current_message(message)
+        transcript.mark_set("insert", start)
+        transcript.see(start)
+        transcript.configure(state="disabled")
+
+    def _set_chatgpt_current_message(self, message):
+        self.chatgpt_current_message = message
+        self.chatgpt_copy.configure(state="normal" if message and message[2] == "assistant" else "disabled")
+
+    def _select_chatgpt_message(self, event):
+        transcript = self.chatgpt_transcript
+        position = transcript.index(f"@{event.x},{event.y}") if event.type == tk.EventType.ButtonPress else transcript.index("insert")
+        for message in reversed(self.chatgpt_messages):
+            if transcript.compare(position, ">=", message[0]):
+                self._set_chatgpt_current_message(message)
+                break
+
+    def _jump_chatgpt_message(self, bottom):
+        message = self.chatgpt_current_message
+        if message:
+            position = message[int(bottom)]
+            self.chatgpt_transcript.mark_set("insert", position)
+            self.chatgpt_transcript.see(position)
+
+    def _copy_chatgpt_reply(self):
+        message = self.chatgpt_current_message
+        if message and message[2] == "assistant":
+            self.clipboard_clear()
+            self.clipboard_append(message[3])
+            self.chatgpt_status.set("Copied ChatGPT reply.")
+
+    def _chatgpt_input_snapshot(self):
+        return self.path_var.get(), self._builder_settings_signature(), self.get_preview_text()
+
+    def _show_chatgpt_prompt_hint(self, _event=None):
+        box = self.chatgpt_question
+        if not box.get("1.0", "end-1c"):
+            state = box.cget("state")
+            box.configure(state="normal")
+            box.insert("1.0", "Your prompt here…", ("prompt_hint",))
+            box.configure(state=state)
+
+    def _clear_chatgpt_prompt_hint(self, _event=None):
+        box = self.chatgpt_question
+        if box.cget("state") == "normal" and box.tag_ranges("prompt_hint"):
+            box.delete("1.0", "end")
+
+    def _send_chatgpt_from_keyboard(self, _event):
+        self._send_chatgpt_question()
+        return "break"
+
+    def _send_chatgpt_question(self):
+        if self.chatgpt_send.instate(["disabled"]) or self.chatgpt_question.tag_ranges("prompt_hint"):
+            return
+        question = self.chatgpt_question.get("1.0", "end-1c").strip()
+        if not question:
+            return
+        snapshot = self._chatgpt_input_snapshot() if self.chatgpt_attach_input.get() else None
+        if snapshot and (not snapshot[2].strip() or len(snapshot[2]) > 60000):
+            self.chatgpt_status.set("Use Show input first. The sidebar accepts previews up to 60,000 characters.")
+            return
+        output_path = None
+        output_tail = ""
+        if self.chatgpt_attach_output.get():
+            output_path = self.last_output_path
+            self._sync_active_output_buffer()
+            output_tail = self.output_buffers.get("monitor", "")[-24000:]
+        access_token = self.chatgpt_session[2]["access_token"]
+        history = self.chatgpt_history[-8:]
+        result = queue.Queue()
+        self.chatgpt_proposal = None
+        self.chatgpt_apply.configure(state="disabled")
+        self.chatgpt_send.configure(state="disabled")
+        self.chatgpt_question.delete("1.0", "end")
+        if self.focus_get() != self.chatgpt_question:
+            self._show_chatgpt_prompt_hint()
+        self.chatgpt_status.set("Waiting for ChatGPT…")
+        self._append_chatgpt_text("user", question)
+
+        def worker():
+            try:
+                if __package__:
+                    from .chatgpt_signin import ask_chatgpt
+                else:
+                    from chatgpt_signin import ask_chatgpt
+                payload = {"question": question}
+                if snapshot:
+                    payload["input_preview"] = snapshot[2]
+                if output_path:
+                    with open(output_path, "rb") as stream:
+                        stream.seek(max(0, os.fstat(stream.fileno()).st_size - 24000))
+                        payload["job_output_tail"] = stream.read(24000).decode("utf-8", errors="replace")
+                elif output_tail:
+                    payload["job_output_tail"] = output_tail
+                message = {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}
+                result.put((ask_chatgpt(access_token, [*history, message]), None))
+            except RuntimeError as exc:
+                result.put((None, str(exc)))
+            except Exception as exc:
+                result.put((None, f"Request failed ({type(exc).__name__})."))
+
+        def poll():
+            try:
+                reply, error = result.get_nowait()
+            except queue.Empty:
+                self.after(150, poll)
+                return
+            self.chatgpt_send.configure(state="normal")
+            if error:
+                self.chatgpt_status.set(error)
+                if error.startswith("ChatGPT returned HTTP 401."):
+                    self.chatgpt_session = None
+                    self.chatgpt_history.clear()
+                    self.chatgpt_send.configure(state="disabled")
+                    self.chatgpt_question.configure(state="disabled")
+                    self.chatgpt_signin_button.configure(state="normal")
+                    self.chatgpt_signin_button.grid()
+                return
+            answer, edit = reply
+            self.chatgpt_history = [*history, {"role": "user", "content": question},
+                                    {"role": "assistant", "content": answer}]
+            self.chatgpt_status.set("")
+            diff_text = ""
+            if edit and snapshot and snapshot[2].count(edit[0]) == 1:
+                revised = snapshot[2].replace(*edit, 1)
+                if not revised.strip():
+                    self.chatgpt_status.set("The proposed edit would empty the input.")
+                else:
+                    self.chatgpt_proposal = (snapshot, revised)
+                    diff_text = "\n".join(unified_diff(snapshot[2].splitlines(), revised.splitlines(),
+                                          fromfile="Current input", tofile="Proposed input", lineterm=""))
+                    self.chatgpt_apply.configure(state="normal")
+            elif edit:
+                self.chatgpt_status.set("The proposed edit could not be matched to the shared input.")
+            self._append_chatgpt_text("assistant", answer, diff_text)
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(150, poll)
+
+    def _apply_chatgpt_edit(self):
+        if self.chatgpt_proposal is None:
+            return
+        snapshot, revised = self.chatgpt_proposal
+        self.chatgpt_proposal = None
+        self.chatgpt_apply.configure(state="disabled")
+        if self._chatgpt_input_snapshot() != snapshot:
+            self.chatgpt_status.set("The input changed. Ask ChatGPT for a fresh proposal.")
+            return
+        self.show_full_orca_input(revised)
+        self.loaded_input_builder_signature = snapshot[1]
+        self.chatgpt_status.set("Applied to the preview. Use Save input as to write the file.")
 
     def open_ai_progress_prompt(self):
         try:
