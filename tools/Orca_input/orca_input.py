@@ -883,14 +883,16 @@ class StartupSplash:
         self._build()
         self._center()
         self.master.after(STARTUP_SPLASH_MIN_VISIBLE_MS, self._allow_close)
+        self.news_results = queue.Queue(maxsize=1)
         self.fetch_thread = threading.Thread(target=self._fetch_news_worker, daemon=True)
         self.fetch_thread.start()
+        self.master.after(50, self._poll_news)
 
     def _build(self):
         style = ttk.Style(self.window)
         style.configure("SplashPrimary.TButton", font=("Segoe UI", 10, "bold"), padding=(16, 8))
         style.configure("SplashButton.TButton", font=("Segoe UI", 10), padding=(14, 8))
-        style.configure("SplashStatus.TLabel", font=("Segoe UI", 10), foreground="#24364b")
+        style.configure("SplashStatus.TLabel", font=("Segoe UI", 11, "bold"), foreground="#24364b")
         style.configure("SplashHint.TLabel", font=("Segoe UI", 9), foreground="#64748b")
 
         header = tk.Frame(self.window, bg="#17375e", height=112)
@@ -942,15 +944,22 @@ class StartupSplash:
         outer.pack(fill="both", expand=True)
         status_row = ttk.Frame(outer)
         status_row.pack(fill="x")
-        tk.Label(status_row, text="●", font=("Segoe UI", 10), fg="#2563eb").pack(side="left", padx=(0, 8))
+        tk.Label(status_row, text="●", font=("Segoe UI", 10), fg="#2563eb").pack(side="left", anchor="n", padx=(0, 8), pady=(3, 0))
         self.news_message_var = tk.StringVar(value="Preparing your workspace...")
-        ttk.Label(
-            status_row,
-            textvariable=self.news_message_var,
-            style="SplashStatus.TLabel",
-            wraplength=515,
-            justify="left",
-        ).pack(side="left", anchor="w", fill="x", expand=True)
+        news_items = ttk.Frame(status_row)
+        news_items.pack(side="left", anchor="n", fill="x", expand=True)
+
+        def render_news_items(*_args):
+            for widget in news_items.winfo_children():
+                widget.destroy()
+            for index, line in enumerate(self.news_message_var.get().splitlines()):
+                ttk.Label(
+                    news_items, text=line, style="SplashStatus.TLabel",
+                    wraplength=515, justify="left",
+                ).pack(anchor="w", fill="x", pady=(5 if index else 0, 0))
+
+        self.news_message_var.trace_add("write", render_news_items)
+        render_news_items()
         ttk.Label(
             outer,
             text="Settings and release information are checked quietly in the background.",
@@ -996,11 +1005,17 @@ class StartupSplash:
             pass
 
     def _fetch_news_worker(self):
-        news = fetch_startup_news()
+        self.news_results.put(fetch_startup_news())
+
+    def _poll_news(self):
+        if self.closed:
+            return
         try:
-            self.master.after(0, lambda: self.apply_news(news))
-        except Exception:
-            pass
+            news = self.news_results.get_nowait()
+        except queue.Empty:
+            self.master.after(50, self._poll_news)
+            return
+        self.apply_news(news)
 
     def apply_news(self, news: Dict):
         if self.closed:
@@ -1044,10 +1059,6 @@ class StartupSplash:
         if self.closed:
             return
         self.ready = True
-        try:
-            self.window.attributes("-topmost", False)
-        except Exception:
-            pass
         if not self.require_continue:
             elapsed_ms = int((time.monotonic() - self.created_at) * 1000)
             remaining_ms = max(0, STARTUP_SPLASH_MIN_VISIBLE_MS - elapsed_ms)
@@ -1063,6 +1074,8 @@ class StartupSplash:
             self.window.destroy()
         except Exception:
             pass
+        if self.ready:
+            self.master._show_builder_after_splash()
 
 
 ENDNOTE_CITATION_RE = re.compile(r"\s*\[[^\[\]\r\n]{1,180}#[0-9]+[^\[\]\r\n]*\]")
@@ -4398,9 +4411,7 @@ class App(tk.Tk):
         self._refresh_engine_lists()
         self._auto_locate_launcher_defaults()
         self._report_runtime_environment()
-        self.deiconify()
         self.protocol("WM_DELETE_WINDOW", self._on_builder_close)
-        self.after(STARTUP_SPLASH_MIN_VISIBLE_MS + 500, self._offer_reconnect_saved_job)
         self.after(150, self._finish_startup_splash)
 
 
@@ -4411,11 +4422,18 @@ class App(tk.Tk):
             return None
 
     def _finish_startup_splash(self):
-        try:
-            if self.startup_splash is not None:
+        if self.startup_splash is not None and not self.startup_splash.closed:
+            try:
                 self.startup_splash.builder_ready()
-        except Exception:
-            pass
+                return
+            except Exception:
+                self.startup_splash.close()
+        self._show_builder_after_splash()
+
+    def _show_builder_after_splash(self):
+        if self.state() == "withdrawn":
+            self.deiconify()
+            self.after(500, self._offer_reconnect_saved_job)
 
     def _apply_app_icon(self):
         try:
@@ -10818,7 +10836,7 @@ class App(tk.Tk):
             close = ttk.Label(heading, text="close ×", cursor="hand2", takefocus=True)
             close.grid(row=0, column=1, sticky="e")
             for event in ("<Button-1>", "<Return>", "<space>"):
-                close.bind(event, lambda _event: panel.grid_remove())
+                close.bind(event, lambda _event: self._close_chatgpt_sidebar())
             self.chatgpt_status = tk.StringVar()
             status = ttk.Label(
                 panel, textvariable=self.chatgpt_status,
@@ -10894,39 +10912,55 @@ class App(tk.Tk):
             self.chatgpt_proposal = None
             self.chatgpt_sidebar = panel
         if self.chatgpt_sidebar.winfo_manager():
-            self.chatgpt_sidebar.grid_remove()
+            self._close_chatgpt_sidebar()
         else:
             self.chatgpt_sidebar.grid(row=0, column=1, rowspan=3, sticky="nsew")
 
+    def _close_chatgpt_sidebar(self):
+        if getattr(self, "chatgpt_signin_attempt", None) is not None:
+            self._reset_chatgpt_signin("")
+        self.chatgpt_sidebar.grid_remove()
+
     def _start_chatgpt_signin(self):
+        if getattr(self, "chatgpt_signin_attempt", None) is not None:
+            return
+        if __package__:
+            from .chatgpt_signin import SIGN_IN_TIMEOUT, sign_in
+        else:
+            from chatgpt_signin import SIGN_IN_TIMEOUT, sign_in
         result = queue.Queue()
+        cancelled = threading.Event()
+        self.chatgpt_signin_attempt = cancelled
+        deadline = time.monotonic() + SIGN_IN_TIMEOUT
         self.chatgpt_signin_button.configure(state="disabled")
         self.chatgpt_status.set("Complete sign-in in your browser.")
 
         def worker():
             try:
-                if __package__:
-                    from .chatgpt_signin import sign_in
-                else:
-                    from chatgpt_signin import sign_in
-                result.put((sign_in(), None))
+                result.put((sign_in(cancelled), None))
             except RuntimeError as exc:
                 result.put((None, str(exc)))
             except Exception as exc:
                 result.put((None, f"ChatGPT sign-in failed ({type(exc).__name__})."))
 
         def poll():
+            if self.chatgpt_signin_attempt is not cancelled:
+                return
             try:
                 session, error = result.get_nowait()
             except queue.Empty:
+                if time.monotonic() >= deadline:
+                    self._reset_chatgpt_signin("Sign-in timed out. You can try again.")
+                    return
                 self.after(150, poll)
                 return
             if error:
-                self.chatgpt_status.set(error)
-                self.chatgpt_signin_button.configure(state="normal")
+                self._reset_chatgpt_signin(error)
                 return
+            self.chatgpt_signin_attempt = None
             self.chatgpt_session = session
             self.chatgpt_status.set("")
+            self.chatgpt_signin_button.configure(text="Continue with ChatGPT")
             self.chatgpt_signin_button.grid_remove()
             self.chatgpt_question.configure(state="normal")
             self.chatgpt_send.configure(state="normal")
@@ -10934,6 +10968,13 @@ class App(tk.Tk):
 
         threading.Thread(target=worker, daemon=True).start()
         self.after(150, poll)
+
+    def _reset_chatgpt_signin(self, message):
+        if self.chatgpt_signin_attempt is not None:
+            self.chatgpt_signin_attempt.set()
+            self.chatgpt_signin_attempt = None
+        self.chatgpt_signin_button.configure(text="Continue with ChatGPT", state="normal")
+        self.chatgpt_status.set(message)
 
     def _append_chatgpt_text(self, role, text, diff=""):
         transcript = self.chatgpt_transcript

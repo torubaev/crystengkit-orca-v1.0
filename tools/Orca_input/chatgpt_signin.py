@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 ISSUER = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"
 CALLBACK = "/auth/callback"
+SIGN_IN_TIMEOUT = 45
 
 ASSISTANT_INSTRUCTIONS = (
     "You are the computational chemistry assistant embedded in CrystEngKit, a desktop "
@@ -111,7 +112,7 @@ def _json_request(url, form=None):
         return json.load(reply)
 
 
-def sign_in():
+def sign_in(cancelled):
     try:
         import cryptography  # Required by PyJWT for RS256 signature verification.
         import jwt
@@ -171,12 +172,14 @@ def sign_in():
         })
         if not webbrowser.open(f"{ISSUER}/api/accounts/authorize?{query}"):
             raise RuntimeError("Could not open the browser.")
-        deadline = time.monotonic() + 180
-        while not callback and time.monotonic() < deadline:
+        deadline = time.monotonic() + SIGN_IN_TIMEOUT
+        while not callback and not cancelled.is_set() and time.monotonic() < deadline:
             server.handle_request()
 
+    if cancelled.is_set():
+        return None
     if not callback:
-        raise RuntimeError("Sign-in timed out. Try again.")
+        raise RuntimeError("Sign-in timed out. Select Continue with ChatGPT to try again.")
     if callback.get("error"):
         raise RuntimeError("ChatGPT authorization was declined or unavailable.")
     client_id, code = callback.get("client_id"), callback.get("code")
@@ -187,6 +190,8 @@ def sign_in():
         "grant_type": "authorization_code", "client_id": client_id, "code": code,
         "code_verifier": verifier, "redirect_uri": redirect, "resource": RESOURCE,
     })
+    if cancelled.is_set():
+        return None
     discovery = _json_request(f"{ISSUER}/.well-known/openid-configuration")
     keys = jwt.PyJWKClient(discovery["jwks_uri"], timeout=15)
     id_token = tokens["id_token"]
