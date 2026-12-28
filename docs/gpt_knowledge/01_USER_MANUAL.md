@@ -1,6 +1,6 @@
-# CrystEngKit-ORCA user manual
+# CrystEngKit user manual
 
-Task and concept reference for the current CrystEngKit-ORCA interface. When duplicate statements occur, prefer the more specific tool page and the current tracked README.
+Task and concept reference for the current CrystEngKit interface. When duplicate statements occur, prefer the more specific tool page and the current tracked README.
 
 
 ## Source: tmp/crystengkit_documentation/docs/intro.md
@@ -12,7 +12,7 @@ Task and concept reference for the current CrystEngKit-ORCA interface. When dupl
     description: What CrystEngKit is, what it is not, and how to enter the documentation.
     ---
 
-    CrystEngKit-ORCA is a graphical suite for preparing selected quantum-chemical calculations and visualizing selected results relevant to supramolecular chemistry, crystal engineering, molecular materials, and related experimental research.
+    CrystEngKit is a graphical suite for preparing selected quantum-chemical calculations and visualizing selected results relevant to supramolecular chemistry, crystal engineering, molecular materials, and related experimental research.
 
 Its central application is the **ORCA Input Builder**. The Builder reads supported molecular or crystallographic structure files, prepares ORCA or Gaussian input text, can launch ORCA, displays the running output in the shared `Show input` / `Job monitor` panel, and provides access to companion analysis tools. The companion tools cover HOMO-LUMO diagrams and molecular-orbital surfaces, electrostatic-potential surfaces, NCI plots, QTAIM critical points and paths, combined NCI + QTAIM views, Crystal Habit calculations, and USPEX searches.
 
@@ -1601,7 +1601,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 
 For most Windows users, use the web `.exe` installer from the latest GitHub release:
 
-<https://github.com/torubaev/crystengkit-orca-v1.0/releases>
+<https://github.com/torubaev/crystengkit-orca/releases>
 
 Download the newest `CrystEngKit-ORCA-Setup-*_web.exe`, run it, and follow the setup window. The installer:
 
@@ -2678,7 +2678,7 @@ Choose the service in Builder `Settings` and save it; older saved Gemini default
 
 If CrystEngKit-ORCA is useful for preparing calculations, analyzing ORCA/Multiwfn results, or making figures for a manuscript or supporting information, please cite the GitHub software repository:
 
-Torubaev, Y. *CrystEngKit-ORCA: practical GUI tools for ORCA and Multiwfn calculations in supramolecular chemistry and crystal engineering*, version 1.0; GitHub, 2026. <https://github.com/torubaev/crystengkit-orca-v1.0>
+Torubaev, Y. *CrystEngKit-ORCA: practical GUI tools for ORCA and Multiwfn calculations in supramolecular chemistry and crystal engineering*, version 1.0; GitHub, 2026. <https://github.com/torubaev/crystengkit-orca>
 
 For EndNote, Zotero, Mendeley, or other bibliography managers, import the RIS file: [docs/crystengkit-orca.ris](docs/crystengkit-orca.ris).
 

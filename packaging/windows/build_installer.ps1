@@ -9,10 +9,11 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $issPath = Join-Path $PSScriptRoot "CrystEngKit_ORCA.iss"
 $versionPath = Join-Path $repoRoot "app_metadata\version.json"
 $appVersion = (Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json).version
-if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Invalid application version '$appVersion' in $versionPath. Expected MAJOR.MINOR.PATCH."
+if ($appVersion -notmatch '^\d+\.\d+(\.\d+)?$') {
+    throw "Invalid application version '$appVersion' in $versionPath. Expected MAJOR.MINOR or MAJOR.MINOR.PATCH."
 }
 $releaseDir = Join-Path $repoRoot "install\releases\v$appVersion"
+$displayVersion = $appVersion -replace '^(\d+\.\d+)\.0$', '$1'
 $outputPath = Join-Path $releaseDir "CrystEngKit-ORCA-Setup-$appVersion.exe"
 $isccCandidates = @(
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
@@ -39,7 +40,7 @@ if ($LASTEXITCODE -ne 0) {
 Expand-Archive -LiteralPath $archivePath -DestinationPath $stageRoot -Force
 
 New-Item -ItemType Directory -Path (Split-Path $outputPath) -Force | Out-Null
-& $iscc "/DMyAppVersion=$appVersion" "/DSourceRoot=$stageRoot" $issPath
+& $iscc "/DMyAppVersion=$appVersion" "/DMyAppDisplayVersion=$displayVersion" "/DSourceRoot=$stageRoot" $issPath
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
 }

@@ -11,6 +11,7 @@ using Microsoft.Win32;
 internal static class InstallerConfig
 {
     internal const string Version = "__APP_VERSION__";
+    internal const string DisplayVersion = "__DISPLAY_VERSION__";
     internal const string PackageUrl = "__PACKAGE_URL__";
     internal const string PackageSha256 = "__PACKAGE_SHA256__";
 }
@@ -25,7 +26,7 @@ internal sealed class BootstrapperForm : Form
     internal BootstrapperForm()
     {
         existingInstallation = FindExistingInstallation() != null;
-        Text = "CrystEngKit ORCA Setup " + InstallerConfig.Version;
+        Text = "CrystEngKit " + InstallerConfig.DisplayVersion + " Setup";
         ClientSize = new Size(590, 230);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -34,7 +35,7 @@ internal sealed class BootstrapperForm : Form
 
         var heading = new Label
         {
-            Text = existingInstallation ? "Update CrystEngKit ORCA" : "Install CrystEngKit ORCA",
+            Text = existingInstallation ? "Update CrystEngKit" : "Install CrystEngKit",
             Font = new Font("Segoe UI", 16F),
             AutoSize = true,
             Location = new Point(22, 20)

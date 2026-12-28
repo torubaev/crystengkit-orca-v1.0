@@ -1,18 +1,18 @@
 {
   "schema": 2,
-  "latest_version": "1.1.18",
-  "release_date": "2026-08-29",
-  "title": "CrystEngKit-ORCA startup news",
+  "latest_version": "2.1",
+  "release_date": "2026-12-28",
+  "title": "CrystEngKit 2.1",
   "content": {
     "type": "markdown",
     "summary": "• Crystal Habit Simulation\n• Electron Localization Function (ELF)\n• USPEX integration\n• Native xTB pre-optimization before DFT\n• Improved import from ChemDraw\n• ChatGPT Assistant sidebar",
-    "url": "https://github.com/torubaev/crystengkit-orca-v1.0/blob/main/app_metadata/NEWS.md",
+    "url": "https://github.com/torubaev/crystengkit-orca/blob/main/app_metadata/NEWS.md",
     "action_label": "Read news"
   },
   "message": "• Crystal Habit Simulation\n• Electron Localization Function (ELF)\n• USPEX integration\n• Native xTB pre-optimization before DFT\n• Improved import from ChemDraw\n• ChatGPT Assistant sidebar",
-  "details_url": "https://github.com/torubaev/crystengkit-orca-v1.0/blob/main/app_metadata/NEWS.md",
+  "details_url": "https://github.com/torubaev/crystengkit-orca/blob/main/app_metadata/NEWS.md",
   "severity": "info",
-  "message_id": "crystengkit-development-highlights-2026-12",
+  "message_id": "crystengkit-v2.1.0-release",
   "show_until": "2027-03-31",
   "force_show": false
 }

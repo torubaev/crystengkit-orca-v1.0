@@ -12,7 +12,7 @@ from typing import Callable, Dict, Iterable, Optional
 import urllib.request
 
 
-LATEST_RELEASE_API = "https://api.github.com/repos/torubaev/crystengkit-orca-v1.0/releases/latest"
+LATEST_RELEASE_API = "https://api.github.com/repos/torubaev/crystengkit-orca/releases/latest"
 USER_AGENT = "CrystEngKit-ORCA-Updater"
 
 
@@ -26,10 +26,15 @@ class ReleaseInstaller:
 
 
 def version_tuple(value: str) -> tuple[int, int, int]:
-    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", str(value).strip())
+    match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", str(value).strip())
     if not match:
         raise ValueError(f"Invalid release version: {value!r}")
-    return tuple(int(part) for part in match.groups())
+    major, minor, patch = match.groups()
+    return int(major), int(minor), int(patch or "0")
+
+
+def format_display_version(value: str) -> str:
+    return re.sub(r"^(\d+\.\d+)\.0$", r"\1", value)
 
 
 def is_development_checkout(app_root: Path) -> bool:
@@ -45,7 +50,8 @@ def _asset_digest(asset: Dict) -> str:
 
 def select_release_installer(payload: Dict) -> ReleaseInstaller:
     tag = str(payload.get("tag_name") or "").strip()
-    version = ".".join(str(part) for part in version_tuple(tag))
+    version_tuple(tag)
+    version = tag.removeprefix("v")
     assets = payload.get("assets")
     if not isinstance(assets, list):
         raise ValueError("The GitHub release contains no asset list.")

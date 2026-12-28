@@ -16,7 +16,7 @@
 - [Glossary](README.md#glossary)
 - [Examples and Benchmark Data](README.md#examples-and-benchmark-data)
 - [Troubleshooting](README.md#troubleshooting)
-- [How to cite CrystEngKit-ORCA](README.md#how-to-cite-crystengkit-orca)
+- [How to cite CrystEngKit](README.md#how-to-cite-crystengkit)
 - [Repository contents](README.md#repository-contents)
 - [Notes](README.md#notes)
 
@@ -50,7 +50,7 @@ CrystEngKit does not replace these programs; it provides a practical shell that 
 - publication-ready images;
 - tables; and
 - text.
-![CrystEngKit-ORCA](images/wiki/crystengkit_v1.0_1.png)
+![CrystEngKit](images/wiki/crystengkit_v1.0_1.png)
 CrystEngKit is intended to run with Python 3.9 or newer on:
 
 - Windows;
@@ -73,7 +73,7 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 - prepare ORCA and Gaussian[^gaussian] input files
 - run ORCA and show live output
 - organize saved ORCA inputs into named, persistent job queues and run them sequentially
-- prepare a privacy-redacted ORCA-progress prompt for a selected browser AI service
+- use the ChatGPT Assistant sidebar to ask about CrystEngKit, interpret ORCA output, and review proposed input edits;
 - generate manuscript-ready computation summaries for experimental sections and supporting information
 - configure DFT jobs or choose [native GFN-xTB methods](#native-xtb-methods) in the Input Builder for single-point energies and geometry optimization with ORCA 6.1 or newer;
 - configure TD-DFT/TDA absorption and emission calculations, UV-Vis spectra, and natural transition orbitals
@@ -87,9 +87,9 @@ The main GUI is the **ORCA Input Builder**[^orca]. It can:
 
 For most Windows users, use the web `.exe` installer from the latest GitHub release:
 
-<https://github.com/torubaev/crystengkit-orca-v1.0/releases>
+<https://github.com/torubaev/crystengkit-orca/releases>
 
-Download the newest `CrystEngKit-ORCA-Setup-*_web.exe`, run it, and follow the setup window. The installer:
+Download `CrystEngKit-ORCA-Setup-2.1.0-web.exe` for CrystEngKit 2.1, run it, and follow the setup window. The installer:
 
 - prepares CrystEngKit;
 - checks for Python and the required Python packages; and
@@ -281,7 +281,7 @@ The monitor also provides:
 - output and folder access;
 - summary display;
 - queue controls; and
-- privacy-redacted AI progress-prompt generation.
+- ChatGPT Assistant sidebar with one-click ORCA progress updates and reviewable input edits.
 
 Calculation summaries are evidence-based: the Builder reads the executed ORCA
 output to verify normal termination, the method and basis reported by ORCA, and
@@ -793,26 +793,15 @@ Queue state is stored in JSON so an interrupted list can be inspected or
 resumed after restarting the Builder. The monitor history is retained while the
 queue advances and ends with a status summary for the active queue.
 
-### Request an AI Progress Comment
+### Use the ChatGPT Assistant sidebar
 
-In `Settings`, choose the browser AI service; ChatGPT is the default. While an ORCA output is available, click `Ask AI about progress`. CrystEngKit reads the complete available `.out` and removes:
+Click the **ChatGPT** logo at the right end of the Builder toolbar, then click **Continue with ChatGPT** and authorize CrystEngKit in your browser. Sign-in uses your ChatGPT account and requires no API key. The connection lasts for the current Builder session.
 
-- Cartesian-coordinate lines;
-- absolute Windows paths;
-- common filenames; and
-- obvious credential fields.
+- **Ask about CrystEngKit or plan a calculation.** Type a question and press **Enter** or click **Send**. Use **Shift+Enter** for a new line. The assistant uses excerpts from this README to answer questions about CrystEngKit.
+- **Check a calculation's progress.** Click **Share Output Tail** for a brief update on the job stage, signs of convergence or trouble, and an estimate of remaining time when the output supports one. To ask your own question, such as “Why did this calculation crash?”, check **Share latest job output tail** and send it.
+- **Edit an ORCA input.** Click **Show input**, check **Share current input preview**, and request a specific change, such as removing a solvent molecule whose atoms you have identified. Review the proposed diff, then click **Apply** to update the input preview. Use **Save input as** to write the edited file.
 
-It then builds a short progress-analysis prompt and copies it to the clipboard before opening the selected website. Paste the prompt and submit it in the browser.
-
-The prompt asks only for:
-
-- the current stage and convergence trend;
-- evidence of looping or failure;
-- the expected remaining stages;
-- a cautious timing forecast; and
-- whether to continue, monitor, or stop.
-
-A marker at the end lets the AI detect a truncated paste; successful completeness checks stay out of the report, while missing-marker truncation must be reported. Redaction is a convenience filter, not a guarantee: review the prompt before sending confidential calculations to an external service.
+Sharing sends the selected input preview or the last part of the job output to OpenAI along with your question. These excerpts may contain molecular coordinates, file paths, or unpublished results. Keep the sharing boxes clear when you only want to ask about the software. **Share Output Tail** sends the output excerpt immediately.
 
 ### Configure and Analyze a TD-DFT Job
 
@@ -1201,15 +1190,17 @@ Check that the selected file is a completed ORCA TD-DFT/TDA `.out`. Spectrum plo
 
 Use `Refresh files` after copying associated files beside the output. A status marked disabled is intentional when the required files or a release-verified workflow are unavailable.
 
-### AI progress prompt opens the wrong service or appears truncated
+### ChatGPT sidebar sign-in, output, or input edits
 
-Choose the service in Builder `Settings` and save it; older saved Gemini defaults are migrated to ChatGPT. The browser workflow uses the full output file rather than the GUI's size-limited monitor buffer. If the AI reports that the completion marker is missing, the paste or provider input was truncated and its diagnosis should not be trusted. Shorten the supplied output manually or use a service with a larger input limit.
+- **Sign-in times out.** Select **Continue with ChatGPT** again and complete authorization within 45 seconds. Closing the sidebar ends a pending sign-in. If a source checkout reports a missing sign-in dependency, install `PyJWT[crypto]` in the Python environment that runs the Builder.
+- **A progress reply lacks context.** The sidebar receives the latest output tail. If the relevant warning or stage is earlier in the file, open the full `.out` and include the relevant lines in your question.
+- **Apply is unavailable.** Share the current input preview and ask for a specific edit. The proposal must match the preview unambiguously. If the preview changed since the proposal was made, ask for a fresh edit before applying.
 
-## How to cite CrystEngKit-ORCA
+## How to cite CrystEngKit
 
-If CrystEngKit-ORCA is useful for preparing calculations, analyzing ORCA/Multiwfn results, or making figures for a manuscript or supporting information, please cite the GitHub software repository:
+If CrystEngKit is useful for preparing calculations, analyzing ORCA/Multiwfn results, or making figures for a manuscript or supporting information, please cite the GitHub software repository:
 
-Torubaev, Y. *CrystEngKit-ORCA: practical GUI tools for ORCA and Multiwfn calculations in supramolecular chemistry and crystal engineering*, version 1.0; GitHub, 2026. <https://github.com/torubaev/crystengkit-orca-v1.0>
+Torubaev, Y. *CrystEngKit-ORCA: practical GUI tools for ORCA and Multiwfn calculations in supramolecular chemistry and crystal engineering*, version 1.0; GitHub, 2026. <https://github.com/torubaev/crystengkit-orca>
 
 For EndNote, Zotero, Mendeley, or other bibliography managers, import the RIS file: [docs/crystengkit-orca.ris](docs/crystengkit-orca.ris).
 

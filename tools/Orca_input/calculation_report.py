@@ -365,7 +365,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
-        print("\n".join(render_report(payload, "https://github.com/torubaev/crystengkit-orca-v1.0")))
+        print("\n".join(render_report(payload, "https://github.com/torubaev/crystengkit-orca")))
     return 0
 
 

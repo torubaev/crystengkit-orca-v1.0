@@ -1,6 +1,6 @@
-# CrystEngKit-ORCA news
+# CrystEngKit news
 
-## Development build highlights
+## CrystEngKit 2.1
 
 - **Crystal Habit Simulation.** Use a CIF to simulate solvent-dependent crystal growth and visualize the predicted morphology. Saved projects can be reopened and resumed.
 - **Electron Localization Function (ELF).** Generate ELF cubes from wavefunction files with Multiwfn or open existing ELF cubes. Inspect 3D isosurfaces and 2D slices.
@@ -9,7 +9,7 @@
 - **Improved import from ChemDraw.** The Builder can now import 2D CDXML/CDXM drawings directly and generate a starting geometry for inspection and optimization. Binary CDX still uses Open Babel.
 - **ChatGPT Assistant sidebar.** Sign in with your ChatGPT account to ask about CrystEngKit, get a brief ORCA progress update with **Share Output Tail**, or review and apply proposed changes to the input preview.
 
-This preview is for the development build. The published v1.1.18 installers are covered below.
+See the [CrystEngKit 2.1 release](https://github.com/torubaev/crystengkit-orca/releases/tag/v2.1.0) for the Windows installers, Linux archive, and checksums.
 
 ## Version 1.1.18 — August 29, 2026
 
@@ -26,7 +26,7 @@ CrystEngKit-ORCA 1.1.18 expands TD-DFT workflows and improves calculation reliab
 
 ### Installation
 
-Download either installer from the [v1.1.18 release page](https://github.com/torubaev/crystengkit-orca-v1.0/releases/tag/v1.1.18):
+Download either installer from the [v1.1.18 release page](https://github.com/torubaev/crystengkit-orca/releases/tag/v1.1.18):
 
 - The full installer contains the application files.
 - The web installer downloads and verifies the matching full installer.
@@ -35,4 +35,4 @@ Projects and user settings are preserved when updating an existing installation.
 
 ---
 
-This page is the shared startup-news page for all CrystEngKit-ORCA releases. It can be updated without rebuilding the installers.
+This page is the shared startup-news page for CrystEngKit releases. It can be updated without rebuilding the installers.

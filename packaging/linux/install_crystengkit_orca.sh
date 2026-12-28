@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-APP_NAME="CrystEngKit ORCA"
+APP_NAME="CrystEngKit"
 REPO_REF="${REPO_REF:-}"
 REPO_SHA256="${REPO_SHA256:-}"
 REPO_ZIP_URL="${REPO_ZIP_URL:-}"
@@ -204,7 +204,7 @@ if [ -z "$REPO_REF" ] || [ -z "$REPO_SHA256" ]; then
     exit 2
 fi
 if [ -z "$REPO_ZIP_URL" ]; then
-    REPO_ZIP_URL="https://github.com/torubaev/crystengkit-orca-v1.0/archive/$REPO_REF.zip"
+    REPO_ZIP_URL="https://github.com/torubaev/crystengkit-orca/archive/$REPO_REF.zip"
 fi
 echo "Repository commit: $REPO_REF"
 echo "Repository ZIP SHA-256: $REPO_SHA256"

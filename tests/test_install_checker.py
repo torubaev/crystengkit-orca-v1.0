@@ -54,11 +54,19 @@ class InstallationRootTests(unittest.TestCase):
         )
         self.assertLess(launcher.index(f'if exist "{managed_python}"'), launcher.index("where py.exe"))
 
-    def test_windows_installer_uses_user_writable_installation_root(self):
+    def test_windows_installer_defaults_to_per_user_and_reuses_existing_mode(self):
         setup = INNO_SETUP_PATH.read_text(encoding="utf-8")
-        self.assertIn("DefaultDirName={localappdata}\\Programs\\CrystEngKit_ORCA", setup)
         self.assertIn("PrivilegesRequired=lowest", setup)
-        self.assertNotIn("DefaultDirName={autopf}", setup)
+        self.assertIn("PrivilegesRequiredOverridesAllowed=dialog", setup)
+        self.assertIn("UsePreviousPrivileges=yes", setup)
+        self.assertIn("DefaultDirName={code:GetDefaultInstallDir}", setup)
+        self.assertIn(
+            "if IsAdminInstallMode then\n"
+            "    Result := ExpandConstant('{autopf}\\CrystEngKit ORCA')\n"
+            "  else\n"
+            "    Result := ExpandConstant('{localappdata}\\Programs\\CrystEngKit_ORCA');",
+            setup,
+        )
 
     def test_windows_openbabel_install_is_selected_but_optional(self):
         setup = INNO_SETUP_PATH.read_text(encoding="utf-8")

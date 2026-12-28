@@ -1,8 +1,8 @@
 # Startup news manifest
 
-All CrystEngKit-ORCA releases read the same version-independent manifest:
+CrystEngKit releases read the same version-independent manifest:
 
-`https://raw.githubusercontent.com/torubaev/crystengkit-orca-v1.0/main/app_metadata/startup_news.json`
+`https://raw.githubusercontent.com/torubaev/crystengkit-orca/main/app_metadata/startup_news.json`
 
 Publishing news requires changing this manifest on `main`; rebuilding installers is not required.
 
@@ -20,7 +20,7 @@ Example:
 ```json
 {
   "schema": 2,
-  "title": "CrystEngKit-ORCA news",
+  "title": "CrystEngKit news",
   "content": {
     "type": "markdown",
     "summary": "A short message shown in the startup window.",

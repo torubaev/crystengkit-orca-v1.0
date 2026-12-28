@@ -125,11 +125,20 @@ class ImportHelperTests(unittest.TestCase):
         self.assertIn("synchronize_input_preview", scheduled)
 
     def test_tddft_controls_and_workspace_action_are_advanced_only(self):
-        source = inspect.getsource(orca_input.App._set_builder_ui_level)
-        self.assertIn("tddft_setup_row", source)
-        self.assertIn('("TD-DFT", "Crystal Habit")', source)
-        self.assertIn("workspace_action_widgets.get(action_name)", source)
-        self.assertIn("grid_remove", source)
+        tddft_row = mock.Mock()
+        tddft_action = mock.Mock()
+        app = SimpleNamespace(
+            builder_ui_level_var=mock.Mock(),
+            builder_ui_level_buttons={},
+            tddft_setup_row=tddft_row,
+            workspace_action_widgets={"TD-DFT": {"box": tddft_action}},
+        )
+        orca_input.App._set_builder_ui_level(app, "BASIC")
+        tddft_row.grid_remove.assert_called_once_with()
+        tddft_action.grid_remove.assert_called_once_with()
+        orca_input.App._set_builder_ui_level(app, "ADVANCED")
+        tddft_row.grid.assert_called_once_with()
+        tddft_action.grid.assert_called_once_with()
 
     def test_manual_composite_method_input_is_authoritative_for_run_report(self):
         class Flag:
@@ -1438,23 +1447,22 @@ $$$$
 
     def test_monitor_actions_have_unique_standard_icons_and_handlers(self):
         actions = orca_input.MONITOR_ACTION_BUTTONS
-        self.assertEqual(len(actions), 7)
         self.assertEqual([item[1] for item in actions], [
             "Stop job", "Reconnect", "Open .out", "Open folder", "Show summary",
-            "Ask AI about progress", "Clear monitor",
+            "Clear monitor",
         ])
         self.assertEqual(len({item[0] for item in actions}), len(actions))
         for _icon, _label, handler in actions:
             self.assertTrue(callable(getattr(orca_input.App, handler)))
 
     def test_monitor_actions_use_balanced_two_row_grid(self):
-        positions = [orca_input.monitor_action_grid_position(i) for i in range(7)]
-        self.assertEqual(positions[:4], [
-            (0, 0, 3), (0, 3, 3), (0, 6, 3), (0, 9, 3),
-        ])
-        self.assertEqual(positions[4:], [
+        positions = [orca_input.monitor_action_grid_position(i) for i in range(len(orca_input.MONITOR_ACTION_BUTTONS))]
+        self.assertEqual(positions, [
+            (0, 0, 4), (0, 4, 4), (0, 8, 4),
             (1, 0, 4), (1, 4, 4), (1, 8, 4),
         ])
+        with self.assertRaises(IndexError):
+            orca_input.monitor_action_grid_position(len(positions))
 
     def test_attached_process_recognizes_current_live_pid(self):
         executable = orca_input.process_executable_path(os.getpid())

@@ -1,30 +1,32 @@
-; Full Windows installer for CrystEngKit ORCA.
+; Full Windows installer for CrystEngKit.
 ; All project files are embedded. Checked optional dependencies may be downloaded.
 
-#define MyAppName "CrystEngKit ORCA"
+#define MyAppName "CrystEngKit"
 #ifndef MyAppVersion
   #error MyAppVersion must be supplied by build_installer.ps1
+#endif
+#ifndef MyAppDisplayVersion
+  #define MyAppDisplayVersion MyAppVersion
 #endif
 #ifndef SourceRoot
   #error SourceRoot must be supplied by build_installer.ps1
 #endif
 #define MyAppPublisher "CrystEngKit"
-#define MyAppURL "https://github.com/torubaev/crystengkit-orca-v1.0"
+#define MyAppURL "https://github.com/torubaev/crystengkit-orca"
 
 [Setup]
 AppId={{7E5ED58D-6A52-4A90-9CE5-C95806F8ED2D}
 AppName={#MyAppName}
-AppVersion={#MyAppVersion}
+AppVersion={#MyAppDisplayVersion}
+VersionInfoVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-; Keep the application in a user-writable location. CrystEngKit creates its
-; managed .venv, checker report, and local settings beside the installed tools.
-; This matches the proven installation model used by the original web setup.
-DefaultDirName={localappdata}\Programs\CrystEngKit_ORCA
+DefaultDirName={code:GetDefaultInstallDir}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+AllowNoIcons=yes
 LicenseFile={#SourceRoot}\LICENSE
 OutputDir=..\..\install\releases\v{#MyAppVersion}
 OutputBaseFilename=CrystEngKit-ORCA-Setup-{#MyAppVersion}
@@ -36,6 +38,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UseSetupLdr=x64
 PrivilegesRequired=lowest
+; Pick up the registered install mode of earlier per-user and all-users releases.
+PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=yes
 UninstallDisplayIcon={app}\tools\images\orca_builder.ico
 
 [Languages]
@@ -80,6 +85,14 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 Filename: "{app}\run_install_checker.cmd"; Parameters: "{code:GetCheckerParams}"; Description: "Run installation checker"; Flags: postinstall skipifsilent nowait; Tasks: runchecker
 
 [Code]
+function GetDefaultInstallDir(Param: String): String;
+begin
+  if IsAdminInstallMode then
+    Result := ExpandConstant('{autopf}\CrystEngKit ORCA')
+  else
+    Result := ExpandConstant('{localappdata}\Programs\CrystEngKit_ORCA');
+end;
+
 function GetCheckerParams(Param: String): String;
 begin
   Result := '';

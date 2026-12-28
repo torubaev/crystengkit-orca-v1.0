@@ -33,6 +33,9 @@ The web installer is a small .NET bootstrapper. It downloads and verifies the
 full Inno installer for the same version, then launches that package. The Inno
 package is the single installation engine: its stable `AppId` makes the same
 package perform either a clean installation or an in-place update.
+Setup reuses the registered installation mode and directory for existing
+1.1.x installations, including earlier all-users installations. For a clean
+installation, the recommended mode is the current user.
 
 Build the full installer first, then build the web bootstrapper:
 
@@ -46,9 +49,13 @@ Output:
 install\releases\v<version>\CrystEngKit-ORCA-Setup-<version>-web.exe
 ```
 
-Both builders read `app_metadata\version.json`. Change the version there once
-before creating a release; the GUI and package filenames then use the same
-`MAJOR.MINOR.PATCH` value.
+Both builders read `app_metadata\version.json`. For the CrystEngKit 2.1
+transition, keep `2.1.0` in that file, the GitHub tag, and the package filenames
+so the updater in older installations can find the release. The app and setup
+display `2.1`. The new updater also accepts two-part tags such as `v2.2`.
+The 1.1.18 updater checks the original numbered GitHub repository. Preserve
+that endpoint through the GitHub repository rename or make the transition
+release available there as well.
 
 Release artifacts are grouped under `install\releases\v<version>` so packages
 and checksums from different releases do not become mixed.

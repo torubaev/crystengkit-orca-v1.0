@@ -61,9 +61,9 @@ def test_crystal_habit_accepts_an_initial_cif_path():
         cif.write_text("data_test\n", encoding="utf-8")
 
         assert module.normalize_initial_cif(str(cif)) == str(cif.resolve())
-        assert module.default_results_folder(str(cif)) == cif.resolve().parent
+        assert module.default_results_folder(str(cif)) == cif.resolve().parent / "CrystalHabit_results"
         assert module.normalize_initial_cif(cif.with_suffix(".xyz")) == ""
-        assert module.default_results_folder(None) == module.DEFAULT_OUTPUT
+        assert module.default_results_folder(None) is None
 
 
 def test_builder_passes_its_open_cif_to_crystal_habit():
@@ -76,9 +76,11 @@ def test_builder_passes_its_open_cif_to_crystal_habit():
     assert "icon_max_size=88" in builder_source
 
     class FakePanel:
-        def __init__(self, _parent, *, embedded, initial_cif):
+        def __init__(self, _parent, *, embedded, initial_cif, cgaspects_var, save_program_settings):
             self.embedded = embedded
             self.initial_cif = initial_cif
+            self.cgaspects_var = cgaspects_var
+            self.save_program_settings = save_program_settings
             self.packed = False
             self.synced_cif = None
 
@@ -96,6 +98,8 @@ def test_builder_passes_its_open_cif_to_crystal_habit():
         cif.write_text("data_builder\n", encoding="utf-8")
         app = object.__new__(builder.App)
         app.structure_source_path = str(cif)
+        app.cgaspects_path_var = mock.Mock()
+        app._save_launcher_settings = mock.Mock()
         app.embedded_tool_controllers = {}
         app._embedded_tool_page = lambda key: key
         app._load_embedded_tool_module = lambda *_args: type("Module", (), {"CrystalHabitApp": FakePanel})
@@ -108,6 +112,8 @@ def test_builder_passes_its_open_cif_to_crystal_habit():
         panel = app.embedded_tool_controllers["crystal_habit"]
         assert panel.embedded is True
         assert panel.initial_cif == str(cif.resolve())
+        assert panel.cgaspects_var is app.cgaspects_path_var
+        assert panel.save_program_settings is app._save_launcher_settings
         assert panel.packed is True
         assert shown == [("crystal_habit", "Crystal Habit Builder")]
 
@@ -139,10 +145,16 @@ def test_builder_reuses_embedded_crystal_habit_panel():
 
 def test_crystal_habit_workspace_action_is_advanced_only():
     builder = load_builder_module()
-    source = inspect.getsource(builder.App._set_builder_ui_level)
-
-    assert '("TD-DFT", "Crystal Habit")' in source
-    assert "grid_remove" in source
+    crystal_habit = mock.Mock()
+    app = SimpleNamespace(
+        builder_ui_level_var=mock.Mock(),
+        builder_ui_level_buttons={},
+        workspace_action_widgets={"Crystal Habit": {"box": crystal_habit}},
+    )
+    builder.App._set_builder_ui_level(app, "BASIC")
+    crystal_habit.grid_remove.assert_called_once_with()
+    builder.App._set_builder_ui_level(app, "ADVANCED")
+    crystal_habit.grid.assert_called_once_with()
 
 
 def test_builder_about_dispatches_to_active_embedded_tool():

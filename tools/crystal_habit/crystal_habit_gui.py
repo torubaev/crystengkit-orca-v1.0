@@ -68,7 +68,7 @@ from shared.multiwfn_locator import builder_settings_paths
 from shared.tk_helpers import configure_builder_ui_style, load_header_icon, open_external_url
 
 CRYSTAL_HABIT_ICON_PATH = TOOLS_ROOT / "images" / "tr_crystal_habit_icon.png"
-GITHUB_URL = "https://github.com/torubaev/crystengkit-orca-v1.0"
+GITHUB_URL = "https://github.com/torubaev/crystengkit-orca"
 DOCUMENTATION_URL = GITHUB_URL + "/blob/main/tools/crystal_habit/README.md"
 AI_ASSISTANT_URL = "https://chatgpt.com/g/g-6a6063dcc6b88191b88ac7a6c3b9476d-crystengkit-orca-assistant"
 LINKEDIN_URL = "https://www.linkedin.com/in/torubaev/"
@@ -88,7 +88,7 @@ ABOUT_PURPOSE = (
 CITATION_REFERENCE = (
     "Torubaev, Y. CrystEngKit-ORCA: practical GUI tools for ORCA and "
     "Multiwfn calculations in supramolecular chemistry and crystal engineering, "
-    "version 1.0; GitHub, 2026. https://github.com/torubaev/crystengkit-orca-v1.0"
+    "version 1.0; GitHub, 2026. https://github.com/torubaev/crystengkit-orca"
 )
 CITATION_TEXT = f"Cite as: {CITATION_REFERENCE}"
 DEFAULT_CRYSTALCLEAR = Path.home() / "Documents" / "OCC-CrystalClear" / "Run-CrystalClear.ps1"

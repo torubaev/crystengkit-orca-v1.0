@@ -16,14 +16,34 @@ import app_updater
 
 
 class ApplicationUpdaterTests(unittest.TestCase):
+    def test_two_part_release_uses_exact_asset_name_and_sorts_after_legacy_version(self):
+        name = "CrystEngKit-ORCA-Setup-2.2-web.exe"
+        release = app_updater.select_release_installer({
+            "tag_name": "v2.2",
+            "assets": [{
+                "name": name,
+                "browser_download_url": f"https://github.com/torubaev/crystengkit-orca/releases/download/v2.2/{name}",
+                "digest": "sha256:" + "a" * 64,
+            }],
+        })
+        self.assertEqual(release.version, "2.2")
+        self.assertEqual(release.asset_name, name)
+        self.assertGreater(app_updater.version_tuple("2.2"), app_updater.version_tuple("2.1.0"))
+        self.assertEqual(app_updater.version_tuple("2.1"), app_updater.version_tuple("2.1.0"))
+
+    def test_display_version_elides_only_a_zero_patch(self):
+        self.assertEqual(app_updater.format_display_version("2.1.0"), "2.1")
+        self.assertEqual(app_updater.format_display_version("2.2"), "2.2")
+        self.assertEqual(app_updater.format_display_version("1.1.18"), "1.1.18")
+
     def test_release_selector_requires_exact_versioned_web_installer_and_digest(self):
         payload = {
             "tag_name": "v1.2.3",
-            "html_url": "https://github.com/torubaev/crystengkit-orca-v1.0/releases/tag/v1.2.3",
+            "html_url": "https://github.com/torubaev/crystengkit-orca/releases/tag/v1.2.3",
             "assets": [
                 {
                     "name": "CrystEngKit-ORCA-Setup-1.2.3-web.exe",
-                    "browser_download_url": "https://github.com/torubaev/crystengkit-orca-v1.0/releases/download/v1.2.3/installer.exe",
+                    "browser_download_url": "https://github.com/torubaev/crystengkit-orca/releases/download/v1.2.3/installer.exe",
                     "digest": "sha256:" + "a" * 64,
                 }
             ],

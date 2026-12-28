@@ -60,7 +60,7 @@ MODULE_SETTINGS = Path(__file__).with_name("td_dft_settings.json")
 ASSOCIATED_SUFFIXES = (".gbw", ".molden.input", ".molden", ".wfn", ".wfx", ".fchk")
 TD_DFT_ICON_PATH = TOOLS_ROOT / "images" / "tr_homo_lumo_icon.png"
 COPYRIGHT_NOTE = "(c) Yury Torubaev, 2026"
-GITHUB_URL = "https://github.com/torubaev/crystengkit-orca-v1.0"
+GITHUB_URL = "https://github.com/torubaev/crystengkit-orca"
 AI_ASSISTANT_URL = "https://chatgpt.com/g/g-6a6063dcc6b88191b88ac7a6c3b9476d-crystengkit-orca-assistant"
 CONTACT_EMAIL = "torubaev(at)gmail.com"
 LINKEDIN_URL = "https://www.linkedin.com/in/torubaev/"
@@ -68,7 +68,7 @@ README_LINK_TEXT = "README section: TD-DFT / UV-Vis"
 CITATION_REFERENCE = (
     "Torubaev, Y. CrystEngKit-ORCA: practical GUI tools for ORCA and "
     "Multiwfn calculations in supramolecular chemistry and crystal engineering, "
-    "version 1.0; GitHub, 2026. https://github.com/torubaev/crystengkit-orca-v1.0"
+    "version 1.0; GitHub, 2026. https://github.com/torubaev/crystengkit-orca"
 )
 CITATION_TEXT = f"Cite as: {CITATION_REFERENCE}"
 ABOUT_PURPOSE = (

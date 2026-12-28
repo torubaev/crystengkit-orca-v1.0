@@ -5,6 +5,6 @@ PY  - 2026
 DA  - 2026
 ET  - 1.0
 PB  - GitHub
-UR  - https://github.com/torubaev/crystengkit-orca-v1.0
+UR  - https://github.com/torubaev/crystengkit-orca
 AB  - Software repository for preparing ORCA/Gaussian input files, running ORCA calculations, and generating ESP, NCI, QTAIM, HOMO-LUMO, and intermolecular-interaction visualizations and summaries.
 ER  -

@@ -56,6 +56,7 @@ from shared.orca_parallel import add_mpi_to_path, default_orca_nprocs
 from app_updater import (
     download_verified_installer,
     fetch_latest_installer,
+    format_display_version,
     is_development_checkout,
     version_tuple as updater_version_tuple,
 )
@@ -95,7 +96,7 @@ def _read_app_version() -> str:
     version_file = APP_ROOT / "app_metadata" / "version.json"
     try:
         value = json.loads(version_file.read_text(encoding="utf-8"))["version"]
-        if re.fullmatch(r"\d+\.\d+\.\d+", str(value)):
+        if re.fullmatch(r"\d+\.\d+(?:\.\d+)?", str(value)):
             return str(value)
     except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
         pass
@@ -103,9 +104,10 @@ def _read_app_version() -> str:
 
 
 APP_VERSION = _read_app_version()
-STARTUP_NEWS_URL = "https://raw.githubusercontent.com/torubaev/crystengkit-orca-v1.0/main/app_metadata/startup_news.json"
+APP_DISPLAY_VERSION = format_display_version(APP_VERSION)
+STARTUP_NEWS_URL = "https://raw.githubusercontent.com/torubaev/crystengkit-orca/main/app_metadata/startup_news.json"
 COPYRIGHT_NOTE = "(c) Yury Torubaev, 2026"
-GITHUB_URL = "https://github.com/torubaev/crystengkit-orca-v1.0"
+GITHUB_URL = "https://github.com/torubaev/crystengkit-orca"
 AI_ASSISTANT_URL = "https://chatgpt.com/g/g-6a6063dcc6b88191b88ac7a6c3b9476d-crystengkit-orca-assistant"
 CONTACT_EMAIL = "torubaev(at)gmail.com"
 LINKEDIN_URL = "https://www.linkedin.com/in/torubaev/"
@@ -137,12 +139,11 @@ MONITOR_ACTION_BUTTONS = (
 
 
 def monitor_action_grid_position(index: int) -> tuple[int, int, int]:
-    """Return row, column, and span for the balanced 4 + 3 action layout."""
+    """Return the position of an action in the three-column monitor grid."""
     if index < 0 or index >= len(MONITOR_ACTION_BUTTONS):
         raise IndexError("Monitor action index is out of range.")
-    if index < 4:
-        return 0, index * 3, 3
-    return 1, (index - 4) * 4, 4
+    row, column = divmod(index, 3)
+    return row, column * 4, 4
 
 
 def associated_output_path(input_path: str) -> str:
@@ -198,7 +199,7 @@ README_ANCHOR = "orca-input-builder"
 CITATION_REFERENCE = (
     "Torubaev, Y. CrystEngKit-ORCA: practical GUI tools for ORCA and "
     "Multiwfn calculations in supramolecular chemistry and crystal engineering, "
-    "version 1.0; GitHub, 2026. https://github.com/torubaev/crystengkit-orca-v1.0"
+    "version 1.0; GitHub, 2026. https://github.com/torubaev/crystengkit-orca"
 )
 CITATION_TEXT = f"Cite as: {CITATION_REFERENCE}"
 
@@ -669,7 +670,7 @@ def validate_startup_news(raw: object) -> Dict:
     latest_version = normalize_news_text(raw.get("latest_version", ""), 32)
     if latest_version and semantic_version_tuple(latest_version) > semantic_version_tuple(APP_VERSION):
         message = normalize_news_text(
-            f"Update available: version {latest_version}.\n{message}",
+            f"Update available: version {format_display_version(latest_version)}.\n{message}",
             STARTUP_NEWS_MESSAGE_LIMIT, multiline=True,
         )
     details_url = normalize_news_text(raw.get("details_url", ""), 240)
@@ -775,7 +776,7 @@ def start_application_update(master: tk.Misc):
         # installer rather than the signed Windows .exe updater.
         if messagebox.askyesno(
             "Update",
-            "Linux updates use the release installer. Open the CrystEngKit-ORCA "
+            "Linux updates use the release installer. Open the CrystEngKit "
             "releases page to download and run the latest Linux installer?",
             parent=master,
         ):
@@ -783,7 +784,7 @@ def start_application_update(master: tk.Misc):
         return
 
     dialog = tk.Toplevel(master)
-    dialog.title("CrystEngKit-ORCA Update")
+    dialog.title("CrystEngKit Update")
     dialog.transient(master)
     dialog.resizable(False, False)
     dialog.protocol("WM_DELETE_WINDOW", lambda: None)
@@ -819,14 +820,15 @@ def start_application_update(master: tk.Misc):
             dialog.destroy()
             messagebox.showinfo(
                 "Update",
-                f"CrystEngKit-ORCA {APP_VERSION} is already the latest published release.",
+                f"CrystEngKit {APP_DISPLAY_VERSION} is already the latest published release.",
                 parent=master,
             )
             return
         progress.stop()
         proceed = messagebox.askyesno(
             "Update available",
-            f"Installed version: {APP_VERSION}\nAvailable version: {release.version}\n\n"
+            f"Installed version: {APP_DISPLAY_VERSION}\n"
+            f"Available version: {format_display_version(release.version)}\n\n"
             "Download the verified installer, close Builder, and update now?\n\n"
             "Projects, user settings, and a compatible managed Python environment will be preserved.",
             parent=master,
@@ -873,7 +875,7 @@ class StartupSplash:
         self.ready = False
         self.created_at = time.monotonic()
         self.window = tk.Toplevel(master)
-        self.window.title("CrystEngKit-ORCA")
+        self.window.title(f"CrystEngKit {APP_DISPLAY_VERSION}")
         self.window.geometry("600x300")
         self.window.resizable(False, False)
         self.window.attributes("-topmost", True)
@@ -918,7 +920,7 @@ class StartupSplash:
         title_box.pack(side="left", fill="both", expand=True)
         tk.Label(
             title_box,
-            text="CrystEngKit-ORCA",
+            text="CrystEngKit",
             font=("Segoe UI", 19, "bold"),
             fg="white",
             bg="#17375e",
@@ -932,7 +934,7 @@ class StartupSplash:
         ).pack(anchor="w", pady=(2, 0))
         tk.Label(
             header_inner,
-            text=f"v{APP_VERSION}",
+            text=APP_DISPLAY_VERSION,
             font=("Segoe UI", 9, "bold"),
             fg="#17375e",
             bg="#dbeafe",
@@ -1029,10 +1031,10 @@ class StartupSplash:
         message = self.news.get("message", "")
         has_news = bool(message_id and message and message != "No current online news available.")
         if already_dismissed:
-            self.news_message_var.set("CrystEngKit-ORCA is ready.")
+            self.news_message_var.set("CrystEngKit is ready.")
         else:
             if not message or message == "No current online news available.":
-                message = "CrystEngKit-ORCA is ready."
+                message = "CrystEngKit is ready."
             self.news_message_var.set(message)
         self.release_button.configure(state="normal")
         self.release_button.configure(text=self.news.get("action_label", "Release notes"))

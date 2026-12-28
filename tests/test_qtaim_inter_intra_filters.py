@@ -2,6 +2,7 @@ from pathlib import Path
 import importlib.util
 import sys
 import tempfile
+from unittest.mock import MagicMock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,16 +126,28 @@ def test_energy_labels_use_independent_actors_to_prevent_batch_culling():
     assert all(actor.visible is False for actor in group.actors)
 
 
-def test_cp_type_checkboxes_explicitly_refresh_and_controls_scroll():
+def test_cp_type_checkboxes_refresh_and_controls_scroll():
+    interpreter = qtaim.tk.Tcl()
+    app = MagicMock()
+    app.show_rcp = qtaim.tk.BooleanVar(master=interpreter, value=False)
+    app.show_ccp = qtaim.tk.BooleanVar(master=interpreter, value=False)
+    app.cp_color_vars = {}
+    app._graphics_save_job = None
+    app.schedule_graphics_settings_save.side_effect = (
+        lambda *args: qtaim.QTAIMGui.schedule_graphics_settings_save(app, *args)
+    )
+    qtaim.QTAIMGui.bind_graphics_setting_traces(app)
+    app.show_rcp.set(True)
+    app.show_ccp.set(True)
+    assert app.schedule_live_plot_update.call_count == 2
+
     source = MODULE_PATH.read_text(encoding="utf-8")
-    assert "command=self.on_cp_type_filter_changed" in source
     assert 'visible_types.add(normalize_cp_type("(3,+1)"))' in source
     assert 'visible_types.add(normalize_cp_type("(3,+3)"))' in source
-    assert 'control_canvas.bind_all("<MouseWheel>", _scroll_controls, add="+")' in source
-    assert 'win.after(350' in source
+    assert "bind_mousewheel_to_canvas(control_canvas, settings)" in source
 
 
-def test_manual_bcp_table_parses_edits_and_preserves_other_properties():
+def test_manual_bcp_table_keeps_listed_points_with_their_original_properties():
     original = qtaim.CriticalPoint(
         7, "(3,-1)", 1.0, 2.0, 3.0,
         rho=0.02, laplacian=0.04, ellipticity=0.1,
@@ -143,19 +156,15 @@ def test_manual_bcp_table_parses_edits_and_preserves_other_properties():
 
     class FakeText:
         def get(self, *_args):
-            return "7\tintermolecular\t-39.382\t0.025\t0.045\t1.5\t2.5\t3.5\n"
+            return "7\tintramolecular\t-8.5 kcal/mol\n"
 
     app = object.__new__(qtaim.QTAIMGui)
     app.bcp_manager_text = FakeText()
-    app._bcp_manager_original_cps = [original]
+    app._bcp_manager_original_cps = [original, qtaim.CriticalPoint(8, "(3,-1)", 2.0, 3.0, 4.0)]
     parsed = app._parse_bcp_manager_table()
 
-    assert len(parsed) == 1
-    assert (parsed[0].x, parsed[0].y, parsed[0].z) == (1.5, 2.5, 3.5)
-    assert parsed[0].rho == 0.025
-    assert parsed[0].laplacian == 0.045
-    assert parsed[0].ellipticity == 0.1
-    assert parsed[0].potential_energy_density == -0.03
+    assert parsed == [original]
+    assert parsed[0] is original
 
 
 def test_manual_bcp_manager_button_and_range_actions_are_wired():
@@ -181,6 +190,7 @@ def test_manual_bcp_table_shows_same_interaction_energy_unit_as_viewer():
 
     app = object.__new__(qtaim.QTAIMGui)
     app.atoms = _two_fragments()
+    app.bond_paths = []
     app.cps = [
         qtaim.CriticalPoint(
             2, "(3,-1)", 2.87, 0.0, 0.0,
@@ -192,12 +202,12 @@ def test_manual_bcp_table_shows_same_interaction_energy_unit_as_viewer():
     app.show_intermolecular_bcp_paths = Var(True)
     app.show_intramolecular_bcp_paths = Var(True)
     app.cp_energy_unit = Var("kJ/mol")
+    app.bcp_manager_sort = Var("Index")
+    app._bcp_manager_original_cps = None
 
-    lines = app._bcp_manager_lines()
-
-    assert "Interaction energy (kJ/mol, E≈0.5V)" in lines[0]
-    assert "-39.382" in lines[1]
-    assert lines[1].split("\t")[:3] == ["2", "intermolecular", "-39.382"]
+    assert app._bcp_manager_lines() == ["2\tintermolecular\t-39.4 kJ/mol"]
+    app.cp_energy_unit = Var("kcal/mol")
+    assert app._bcp_manager_lines() == ["2\tintermolecular\t-9.4 kcal/mol"]
 
 
 def test_manager_lists_only_bcps_visible_under_current_filters():
@@ -207,6 +217,10 @@ def test_manager_lists_only_bcps_visible_under_current_filters():
 
     app = object.__new__(qtaim.QTAIMGui)
     app.atoms = _two_fragments()
+    app.bond_paths = [
+        qtaim.BondPath(1, [(0.0, 0.0, 0.0), (0.37, 0.0, 0.0), (0.74, 0.0, 0.0)], bcp_index=1),
+        qtaim.BondPath(2, [(0.74, 0.0, 0.0), (2.87, 0.0, 0.0), (5.0, 0.0, 0.0)], bcp_index=2),
+    ]
     app.cps = [
         qtaim.CriticalPoint(1, "(3,-1)", 0.37, 0.0, 0.0, rho=0.20),
         qtaim.CriticalPoint(2, "(3,-1)", 2.87, 0.0, 0.0, rho=0.01),

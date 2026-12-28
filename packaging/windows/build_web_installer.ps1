@@ -10,11 +10,12 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $sourcePath = Join-Path $PSScriptRoot "CrystEngKitInstaller.cs"
 $versionPath = Join-Path $repoRoot "app_metadata\version.json"
 $appVersion = (Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json).version
-if ($appVersion -notmatch '^\d+\.\d+\.\d+$') {
-    throw "Invalid application version '$appVersion' in $versionPath. Expected MAJOR.MINOR.PATCH."
+if ($appVersion -notmatch '^\d+\.\d+(\.\d+)?$') {
+    throw "Invalid application version '$appVersion' in $versionPath. Expected MAJOR.MINOR or MAJOR.MINOR.PATCH."
 }
 
 $fullInstallerName = "CrystEngKit-ORCA-Setup-$appVersion.exe"
+$displayVersion = $appVersion -replace '^(\d+\.\d+)\.0$', '$1'
 $releaseDir = Join-Path $repoRoot "install\releases\v$appVersion"
 if (-not $FullInstallerPath) {
     $FullInstallerPath = Join-Path $releaseDir $fullInstallerName
@@ -24,7 +25,7 @@ if (-not (Test-Path -LiteralPath $FullInstallerPath -PathType Leaf)) {
     throw "Build the full Inno installer first. Expected: $FullInstallerPath"
 }
 $fullInstallerHash = (Get-FileHash -LiteralPath $FullInstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$packageUrl = "https://github.com/torubaev/crystengkit-orca-v1.0/releases/download/v$appVersion/$fullInstallerName"
+$packageUrl = "https://github.com/torubaev/crystengkit-orca/releases/download/v$appVersion/$fullInstallerName"
 $outputPath = Join-Path $releaseDir "CrystEngKit-ORCA-Setup-$appVersion-web.exe"
 $compiler = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
 if (-not (Test-Path -LiteralPath $compiler)) {
@@ -35,6 +36,7 @@ $tempSource = Join-Path ([IO.Path]::GetTempPath()) "CrystEngKitInstaller-web.cs"
 try {
     $source = Get-Content -LiteralPath $sourcePath -Raw
     $source = $source.Replace("__APP_VERSION__", $appVersion)
+    $source = $source.Replace("__DISPLAY_VERSION__", $displayVersion)
     $source = $source.Replace("__PACKAGE_URL__", $packageUrl)
     $source = $source.Replace("__PACKAGE_SHA256__", $fullInstallerHash)
     Set-Content -LiteralPath $tempSource -Value $source -Encoding UTF8
